@@ -168,9 +168,22 @@ def song_files():
 
 
 def kept_guides():
-    """Guide copies whose original was deliberately deleted in the portal (not orphans)."""
+    """Guide copies whose original was deliberately deleted in the portal (not orphans), and that still exist."""
+    prune_state()
     with lock:
-        return {e.get("guide") for e in state.values() if e.get("status") == "original_deleted"}
+        return {e.get("guide") for e in state.values()
+                if e.get("status") == "original_deleted" and e.get("guide")}
+
+
+def prune_state():
+    """Forget "guide only" records whose guide copy has since been deleted (by hand or in PiKaraoke)."""
+    with lock:
+        stale = [k for k, e in state.items()
+                 if e.get("status") == "original_deleted"
+                 and not (e.get("guide") and (SONGS / e["guide"]).exists())]
+    if stale:
+        drop_state(stale)
+        log(f"Forgot {len(stale)} guide-only record(s) whose guide copy no longer exists")
 
 
 def orphan_guides():
