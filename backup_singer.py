@@ -492,6 +492,7 @@ def worker():
 TEMPLATES = {
     "status.html": """ <h2>Status</h2>
  <p>{% if s.paused %}<span class="st excluded">Paused</span> Processing is paused.
+  <form class="inline" method="post" action="{{ url_for('resume') }}"><button class="sm">Resume</button></form>
  {% elif cur.song %}<span class="st working">Working</span> {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
   <form class="inline" method="post" action="{{ url_for('stop_current') }}" onsubmit="return confirm('Stop processing this song now? It will be marked as skipped. Use Reprocess on the Songs page to try it again later.')"><button class="sm bad">Stop current song</button></form>
   <form class="inline" method="post" action="{{ url_for('stop_all') }}" onsubmit="return confirm('Stop this song AND pause all processing? The song goes back to pending and starts again when you untick Pause processing.')"><button class="sm alt">Stop all (pause)</button></form>
@@ -835,6 +836,18 @@ def stop_current():
     log(f"Stop requested for {song} (portal)")
     flash(f"Stopped: {song}. It's marked as skipped. Use Reprocess to try it again. "
           "Tick 'Pause processing' as well if you don't want the next song to start.")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/resume")
+@login_required
+def resume():
+    with lock:
+        settings["paused"] = False
+        write_json(SETTINGS_FILE, settings)
+    wake.set()
+    log("Processing resumed (portal)")
+    flash("Processing resumed.")
     return redirect(url_for("dashboard"))
 
 
