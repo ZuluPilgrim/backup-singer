@@ -24,7 +24,8 @@ Songs whose titles contain a **skip tag** (default `Karaoke`, `Instrumental` and
 A small web page, protected by PiKaraoke's admin password, where you can:
 
 - change the target level, cut limits, model and skip tags **live, with no restart**
-- pause and resume processing, or **stop the current song** straight away
+- pause and resume processing, **stop the current song** straight away, or **Stop all**, which stops the current song and pauses everything. The stopped song returns to pending.
+- **keep only the guide versions**: delete the originals of songs that have a finished guide copy, with a typed confirmation. Songs without a guide copy are never touched.
 - see an **estimated finish time** for the backlog, learned from your own machine
 - see every song's status (done, pending, skipped, failed or excluded) and why
 - use per-song buttons: **Reprocess**, **Force** (process despite a skip tag) and **Remove copy**
@@ -104,6 +105,7 @@ Backup Singer is meant for use **inside your home network**. The portal itself s
 - It's slow on CPU, so prepare songs ahead of a party rather than on the night.
 - Changing the target or the model only affects songs processed afterwards. Use **Reprocess all** to redo the existing copies.
 - Renaming a song in PiKaraoke gives it a new filename, so it gets processed again unless it has a skip tag.
+- After **Delete originals**, those songs can't be reprocessed or re-tuned without downloading them again. Don't remove "(Guide Vocal)" from a kept copy's name either, or it will be treated as an original and turned down a second time.
 
 ## Credits and licences
 

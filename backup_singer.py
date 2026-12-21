@@ -167,10 +167,27 @@ def song_files():
     return sorted((f for f in media_files() if not is_guide(f)), key=lambda f: f.stat().st_mtime)
 
 
+def kept_guides():
+    """Guide copies whose original was deliberately deleted in the portal (not orphans)."""
+    with lock:
+        return {e.get("guide") for e in state.values() if e.get("status") == "original_deleted"}
+
+
 def orphan_guides():
-    """Guide copies whose original song is gone."""
+    """Guide copies whose original song is gone (and wasn't deleted on purpose)."""
     titles = {title_of(f) for f in song_files()}
-    return [g for g in media_files() if is_guide(g) and g.stem.replace(SUFFIX, "") not in titles]
+    kept = kept_guides()
+    return [g for g in media_files()
+            if is_guide(g) and g.name not in kept and g.stem.replace(SUFFIX, "") not in titles]
+
+
+def deletable_originals():
+    """Originals that have a finished guide copy (safe to delete if you only want the guide versions)."""
+    with lock:
+        st = dict(state)
+        busy = current["song"]
+    return [f for f in song_files()
+            if f.name != busy and st.get(f.name, {}).get("status") == "done" and guide_path(f).exists()]
 
 
 # ── Time estimates ────────────────────────────────────────────────────────────
@@ -258,6 +275,7 @@ class Cancelled(Exception):
 
 
 CANCEL = threading.Event()
+REQUEUE = threading.Event()  # set by "Stop all": the stopped song goes back to pending
 
 
 def run(cmd, track=False):
@@ -436,13 +454,17 @@ def worker():
             log(f"START {key}")
             dur = duration_of(f)
             CANCEL.clear()
+            REQUEUE.clear()
             with lock:
                 current.update(song=key, since=time.time())
             t0 = time.time()
             try:
                 status, reason = process(f, cfg)
             except Cancelled:
-                status, reason = "skipped", "stopped in portal (use Reprocess to try again)"
+                if REQUEUE.is_set():
+                    status, reason = "requeued", "stopped by Stop all; back to pending"
+                else:
+                    status, reason = "skipped", "stopped in portal (use Reprocess to try again)"
             except subprocess.CalledProcessError as e:
                 tail = (e.stderr or "").strip().splitlines()[-5:]
                 status, reason = "failed", " | ".join(tail) or str(e)
@@ -452,7 +474,7 @@ def worker():
             with lock:
                 current.update(song=None, since=None)
                 still_wanted = key in state and state[key].get("status") == "queued" or key not in state
-            if still_wanted:
+            if still_wanted and status != "requeued":
                 set_state(key, status=status, reason=reason, seconds=secs, at=time.strftime("%Y-%m-%d %H:%M"),
                           duration=round(dur, 1), model=cfg["model"])
             log(f"{status.upper()} {key}: {reason} ({secs} s)")
@@ -472,12 +494,14 @@ TEMPLATES = {
  <p>{% if s.paused %}<span class="st excluded">Paused</span> Processing is paused.
  {% elif cur.song %}<span class="st working">Working</span> {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
   <form class="inline" method="post" action="{{ url_for('stop_current') }}" onsubmit="return confirm('Stop processing this song now? It will be marked as skipped. Use Reprocess on the Songs page to try it again later.')"><button class="sm bad">Stop current song</button></form>
+  <form class="inline" method="post" action="{{ url_for('stop_all') }}" onsubmit="return confirm('Stop this song AND pause all processing? The song goes back to pending and starts again when you untick Pause processing.')"><button class="sm alt">Stop all (pause)</button></form>
  {% else %}<span class="st done">Idle</span> Waiting for new songs.{% endif %}</p>
  {% if eta %}<p><b>{{ eta.songs }} song{{ 's' if eta.songs != 1 }} to go: about {{ eta.left }}</b>, finishing around <b>{{ eta.finish }}</b>{% if s.paused %} once resumed{% endif %}
   <br><small>{{ eta.basis }}. Songs with a skip tag aren't counted.</small></p>{% endif %}
  <div class="stats">
   {% for k in ['done','pending','skipped','failed','excluded'] %}<div><b>{{ counts[k] }}</b><a href="{{ url_for('songs', status=k) }}" style="color:inherit">{{ k }}</a></div>{% endfor %}
   <div><b>{{ orphans }}</b>orphaned copies</div>
+  {% if guide_only %}<div><b>{{ guide_only }}</b>guide only</div>{% endif %}
  </div>
 """,
 
@@ -574,6 +598,14 @@ TEMPLATES = {
   <form class="inline" method="post" action="{{ url_for('reprocess_all') }}" onsubmit="return confirm('Delete ALL guide copies and redo every song with the current settings? This can take a long time.')"><button class="bad">Reprocess all</button></form>
  </div>
  <p class="mute">"Re-check skipped" is useful after you change the skip tags or the minimum cut.</p>
+ <hr style="border:0;border-top:1px solid #445;margin:1rem 0">
+ <h2>Keep only the guide versions</h2>
+ <p class="mute">Permanently deletes the <b>original</b> of every song that has a finished guide copy, so PiKaraoke only lists the guide versions.
+ Songs without a guide copy (karaoke, instrumental, skipped, pending or failed) are never touched.
+ You can't reprocess or re-tune those songs afterwards without downloading them again.</p>
+ <form method="post" action="{{ url_for('delete_originals') }}"
+  onsubmit="const v = prompt('This PERMANENTLY deletes {{ deletable }} original song file(s) and keeps only their guide copies. Type DELETE to confirm.'); if (v !== 'DELETE') return false; this.confirm.value = v; return true;">
+  <input type="hidden" name="confirm"><button class="bad" {{ 'disabled' if not deletable }}>Delete originals that have a guide copy ({{ deletable }})</button></form>
 </div>
 
 <div class="card"><h2>Recent activity</h2><pre id="log">{{ log or 'Nothing yet.' }}</pre></div>
@@ -715,6 +747,7 @@ def status_context():
         cur = {"song": current["song"],
                "mins": round((time.time() - current["since"]) / 60, 1) if current["since"] else 0}
     return {"s": get_settings(), "cur": cur, "counts": counts_of(rows), "orphans": len(orphan_guides()),
+            "guide_only": len(kept_guides() - {None}), "deletable": len(deletable_originals()),
             "eta": estimate(rows)}
 
 
@@ -797,10 +830,49 @@ def stop_current():
     if not song:
         flash("Nothing is being processed right now.")
         return redirect(url_for("dashboard"))
+    REQUEUE.clear()
     stop_current_job()
     log(f"Stop requested for {song} (portal)")
     flash(f"Stopped: {song}. It's marked as skipped. Use Reprocess to try it again. "
           "Tick 'Pause processing' as well if you don't want the next song to start.")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/stop-all")
+@login_required
+def stop_all():
+    with lock:
+        settings["paused"] = True
+        write_json(SETTINGS_FILE, settings)
+        song = current["song"]
+    if song:
+        REQUEUE.set()
+        stop_current_job()
+    log(f"Stop all: processing paused{', stopped ' + song if song else ''} (portal)")
+    flash("Processing paused" + (f" and {song} stopped; it's back to pending" if song else "") +
+          ". Untick 'Pause processing' and save to carry on.")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/delete-originals")
+@login_required
+def delete_originals():
+    if request.form.get("confirm") != "DELETE":
+        flash("Not confirmed, nothing deleted.", "error")
+        return redirect(url_for("dashboard"))
+    gone = []
+    for f in deletable_originals():
+        g = guide_path(f)
+        if not g.exists():
+            continue
+        f.unlink(missing_ok=True)
+        set_state(f.name, status="original_deleted", guide=g.name, reason="original deleted in portal, guide copy kept",
+                  at=time.strftime("%Y-%m-%d %H:%M"))
+        gone.append(f.name)
+    log(f"Deleted {len(gone)} originals, kept their guide copies (portal)")
+    if gone and get_settings()["auto_sync"]:
+        sync_in_background("after deleting originals")
+    flash(f"Deleted {len(gone)} original(s). Their guide copies are kept.")
     return redirect(url_for("dashboard"))
 
 
@@ -846,7 +918,7 @@ def reprocess_all():
         if g.exists():
             g.unlink()
             removed += 1
-    n = drop_where(lambda e: e.get("status") != "excluded")
+    n = drop_where(lambda e: e.get("status") not in ("excluded", "original_deleted"))
     log(f"Reprocess all: removed {removed} guide copies, {n} songs queued (portal)")
     if removed and get_settings()["auto_sync"]:
         sync_in_background("after reprocess all")
