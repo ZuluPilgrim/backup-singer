@@ -35,6 +35,7 @@ A small web page, protected by PiKaraoke's admin password. The full walkthrough 
   - On-demand jobs run ahead of the backlog, even while it's paused, and ignore skip tags.
   - Previews can be discarded, and a queued or running tune can be cancelled.
 - **Quick re-tunes:** after a song's first full run, its separated vocal track is stored, so later re-tunes and previews take about a minute instead of 20 to 30.
+- **Listen in the browser:** ▶ Original and ▶ Guide on every song, with a player bar. It stops by itself if that song starts processing.
 - **Per-song controls:** Reprocess, Force, Remove copy and Don't process.
 - **Bulk actions:** rescan PiKaraoke, retry failed, re-check skipped, remove orphaned copies, clear stored vocal tracks and reprocess all.
 - **Keep only the guide versions:** delete the originals of songs that have a finished guide copy, with a typed confirmation.

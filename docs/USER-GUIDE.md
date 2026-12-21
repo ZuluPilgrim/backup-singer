@@ -113,7 +113,7 @@ The latest log lines: `START`, `DONE`, `SKIP`, `FAILED`, previews and rescans.
 Each original song has one row, newest first. Use the search box or the status filters to find songs.
 
 - **Pages:** the list shows **20 songs per page** by default. Use the page numbers and **Prev / Next** at the bottom, and choose **Songs per page** (10, 20, 50, 100 or All). Your choice is remembered.
-- **Live updates:** the list updates itself every 10 seconds without reloading the page, so your page and scroll position stay put. It pauses while the Tune pop-up is open or a preview is playing.
+- **Live updates:** the list updates itself every 10 seconds without reloading the page, so your page and scroll position stay put. It pauses while the Tune pop-up is open or a preview is playing. The player bar keeps playing through updates.
 
 **Status labels:**
 
@@ -128,6 +128,11 @@ Each original song has one row, newest first. Use the search box or the status f
 | **EXCLUDED** | left out with *Remove copy* or *Don't process* |
 
 A **preview** doesn't change the label. It only adds the preview box under the song. The filters only show statuses that currently have songs.
+
+**Listening:** **▶ Original** plays the original song, and **▶ Guide** plays its guide copy (shown when one exists). They play in a player bar at the bottom of the page, with a **Stop** button. Only one thing plays at a time: starting a song or a preview pauses whatever else was playing. Playback is audio only.
+
+- The play buttons are greyed out while a song is **PROCESSING**.
+- If the song you're listening to starts processing, playback stops, a note says why, and the buttons grey out. Processing isn't held up.
 
 **Badges:**
 

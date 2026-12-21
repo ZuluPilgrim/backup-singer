@@ -760,6 +760,11 @@ TEMPLATES = {
  .pager a,.pager span.cur{color:var(--fg);padding:.2rem .55rem;border-radius:4px;background:#1b2020;text-decoration:none}
  .pager span.cur{background:var(--acc);color:#012;font-weight:700} .pager .gap{color:var(--mute)}
  .pager select{width:auto;padding:.25rem .4rem}
+ .player{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;
+   background:var(--bar);padding:.55rem 1rem;box-shadow:0 -2px 8px rgba(0,0,0,.4)}
+ .player[hidden]{display:none} .player audio{height:34px;flex:1;min-width:220px;max-width:520px}
+ #player-title{font-weight:700} button:disabled{opacity:.4;cursor:not-allowed}
+ body:has(.player:not([hidden])) main{padding-bottom:4.5rem}
  .pv{margin-top:.5rem;padding:.5rem .7rem;background:#1b2020;border-radius:6px}
  .pv .players label{display:inline-flex;align-items:center;gap:.4rem;margin:.3rem 1rem .3rem 0;font-weight:600}
  .pv audio{height:32px;max-width:260px}
@@ -875,7 +880,7 @@ setInterval(async () => {
     "songs_list.html": """<p class="filters">{% for k in ['all','processing','queued','pending','done','skipped','failed','excluded'] %}{% if k == 'all' or counts[k] or status == k %}
   <a href="{{ url_for('songs', status=k, q=q, per_page=per_page) }}" class="{{ 'on' if status==k }}">{{ k }} ({{ counts[k] }})</a>{% endif %}{% endfor %}</p>
  <table><thead><tr><th>Song</th><th>Status</th><th></th></tr></thead><tbody>
- {% for r in rows %}<tr>
+ {% for r in rows %}<tr data-name="{{ r.name }}" data-status="{{ r.status }}">
   <td>{{ r.title }}
    {% if r.custom %}<span class="badge" title="This song has its own settings">custom: {{ '%g' % r.eff.target_db }} dB{% if r.eff.model == 'all' %} · all vocals{% endif %}</span>{% endif %}
    {% if r.eff.model in r.stored %}<span class="badge" style="background:#1d5c4c" title="The separated vocal track is stored, so re-tunes with this model take about a minute">quick re-tune</span>{% endif %}
@@ -905,6 +910,11 @@ setInterval(async () => {
   </td>
   <td><span class="st {{ r.status }}">{{ r.status }}</span></td>
   <td style="white-space:nowrap">
+   {% set busy_row = r.status == 'processing' %}
+   <button class="sm alt play" type="button" onclick="playSong(this)" data-name="{{ r.name }}" data-title="{{ r.title }}" data-which="orig"
+    {% if busy_row %}disabled title="Being processed"{% else %}title="Listen to the original"{% endif %}>▶ Original</button>
+   {% if r.has_guide %}<button class="sm alt play" type="button" onclick="playSong(this)" data-name="{{ r.name }}" data-title="{{ r.title }}" data-which="guide"
+    {% if busy_row %}disabled title="Being processed"{% else %}title="Listen to the guide copy"{% endif %}>▶ Guide</button>{% endif %}
    <button class="sm" type="button" onclick="openTune(this)" data-name="{{ r.name }}" data-title="{{ r.title }}"
     data-target="{{ r.eff.target_db }}" data-min="{{ r.eff.min_cut_db }}" data-max="{{ r.eff.max_cut_db }}"
     data-model="{{ r.eff.model }}" data-custom="{{ '1' if r.custom else '' }}" data-stored="{{ r.stored|join(',') }}">Tune…</button>
@@ -943,7 +953,14 @@ setInterval(async () => {
  <form method="get" class="row"><input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="per_page" value="{{ per_page }}">
   <input type="search" name="q" value="{{ q }}" placeholder="Search titles…"><button class="alt">Search</button>
   {% if q %}<a class="btn alt" href="{{ url_for('songs', status=status, per_page=per_page) }}" style="background:#556;color:#fff">Clear</a>{% endif %}</form>
+ <p id="player-note" class="flash" hidden style="margin-top:.8rem"></p>
  <div id="song-list">{% include "songs_list.html" %}</div>
+</div>
+
+<div id="player" class="player" hidden>
+ <span id="player-title"></span>
+ <audio id="player-audio" controls preload="auto"></audio>
+ <button class="sm bad" type="button" onclick="stopSong()">Stop</button>
 </div>
 
 <dialog id="tune">
@@ -991,6 +1008,40 @@ function openTune(b) {
   updateTuneTimes();
   document.getElementById("tune").showModal();
 }
+// ── Listening: one player bar for the whole page ──
+let playing = null;
+const audioEl = () => document.getElementById("player-audio");
+function playSong(b) {
+  const d = b.dataset;
+  playing = {name: d.name, which: d.which};
+  const a = audioEl();
+  a.src = "{{ url_for('listen') }}?name=" + encodeURIComponent(d.name) + "&which=" + d.which;
+  document.getElementById("player-title").textContent = (d.which === "guide" ? "Guide: " : "Original: ") + d.title;
+  document.getElementById("player").hidden = false;
+  document.getElementById("player-note").hidden = true;
+  a.play().catch(() => {});
+}
+function stopSong(note) {
+  const a = audioEl();
+  a.pause(); a.removeAttribute("src"); a.load();
+  playing = null;
+  document.getElementById("player").hidden = true;
+  const n = document.getElementById("player-note");
+  if (note) { n.textContent = note; n.hidden = false; } else { n.hidden = true; }
+}
+function checkPlaying() {  // the song you're listening to started processing: stop it
+  if (!playing) return;
+  const row = [...document.querySelectorAll("#song-list tr[data-name]")].find(r => r.dataset.name === playing.name);
+  if (row && row.dataset.status === "processing") {
+    stopSong("Stopped playing \u201c" + document.getElementById("player-title").textContent.replace(/^(Guide|Original): /, "") +
+             "\u201d because it has started processing.");
+  }
+}
+// Only one thing plays at a time (the player bar or a preview).
+document.addEventListener("play", e => {
+  document.querySelectorAll("audio").forEach(a => { if (a !== e.target) a.pause(); });
+}, true);
+
 let tuneStored = [];
 const TIMES = {{ times|tojson }};
 function updateTuneTimes() {
@@ -1006,12 +1057,13 @@ document.getElementById("t-model").addEventListener("change", updateTuneTimes);
 // pop-up is open, audio is playing, or the tab is hidden, so nothing is interrupted.
 setInterval(async () => {
   if (document.hidden || document.getElementById("tune").open) return;
-  if ([...document.querySelectorAll("audio")].some(a => !a.paused)) return;
+  if ([...document.querySelectorAll("#song-list audio")].some(a => !a.paused)) return;  // a preview is playing
   try {
     const r = await fetch("{{ url_for('songs_live') }}" + location.search, {headers: {"Accept": "application/json"}});
     if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return;
     const d = await r.json();
     if (d.html !== window.__lastList) { document.getElementById("song-list").innerHTML = d.html; window.__lastList = d.html; }
+    checkPlaying();
   } catch (e) {}
 }, 10000);
 </script>
@@ -1505,6 +1557,22 @@ def queue_remove():
     removed = drop_jobs(lambda j: j["id"] == job_id and (j["name"], j["kind"]) != busy)
     flash("Removed from the on-demand queue." if removed else "That job has already started or finished.")
     return redirect(request.referrer or url_for("dashboard"))
+
+
+@app.get("/listen")
+@login_required
+def listen():
+    """Stream a song (original or guide copy) for the player on the Songs page."""
+    name = request.args.get("name", "")
+    path = SONGS / name
+    if not name or Path(name).name != name or not path.is_file() or is_guide(path):
+        abort(404)
+    if request.args.get("which") == "guide":
+        path = guide_path(path)
+        if not path.is_file():
+            abort(404)
+    mime = {".mp4": "audio/mp4", ".webm": "audio/webm", ".mkv": "video/x-matroska"}.get(path.suffix.lower(), "application/octet-stream")
+    return send_file(path, mimetype=mime, conditional=True, max_age=0)
 
 
 @app.get("/preview/<token>/<which>")
