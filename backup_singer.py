@@ -756,6 +756,10 @@ TEMPLATES = {
  select{max-width:100% !important}
  .badge{font-size:.72rem;font-weight:700;background:var(--bar);padding:.1rem .45rem;border-radius:4px;margin-left:.35rem;white-space:nowrap}
  .badge.q{background:var(--warn);color:#222}
+ .pager{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.8rem 0 .2rem}
+ .pager a,.pager span.cur{color:var(--fg);padding:.2rem .55rem;border-radius:4px;background:#1b2020;text-decoration:none}
+ .pager span.cur{background:var(--acc);color:#012;font-weight:700} .pager .gap{color:var(--mute)}
+ .pager select{width:auto;padding:.25rem .4rem}
  .pv{margin-top:.5rem;padding:.5rem .7rem;background:#1b2020;border-radius:6px}
  .pv .players label{display:inline-flex;align-items:center;gap:.4rem;margin:.3rem 1rem .3rem 0;font-weight:600}
  .pv audio{height:32px;max-width:260px}
@@ -769,7 +773,7 @@ TEMPLATES = {
  .flash{padding:.6rem .9rem;border-radius:6px;margin-bottom:.8rem;background:#24443c} .flash.error{background:#5a2626}
  table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:.45rem .4rem;border-bottom:1px solid #445;vertical-align:top}
  .st{font-weight:700;text-transform:uppercase;font-size:.78rem;padding:.12rem .4rem;border-radius:4px;white-space:nowrap}
- .done{background:#1d5c4c}.skipped{background:#555}.failed{background:var(--bad)}.queued,.pending{background:var(--warn);color:#222}.excluded{background:#444;color:#bbb}.working{background:var(--bar)}
+ .done{background:#1d5c4c}.skipped{background:#555}.failed{background:var(--bad)}.queued{background:var(--warn);color:#222}.pending{background:#5a6b7a}.processing{background:var(--bar)}.excluded{background:#444;color:#bbb}.working{background:var(--bar)}
  .stats{display:flex;gap:1rem;flex-wrap:wrap} .stats div{background:#1b2020;border-radius:6px;padding:.5rem .8rem;min-width:90px} .stats b{display:block;font-size:1.3rem}
  pre{background:#141818;padding:.7rem;border-radius:6px;overflow:auto;max-height:320px;font-size:.8rem;white-space:pre-wrap}
  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.2rem 1.2rem}
@@ -868,13 +872,8 @@ setInterval(async () => {
 </script>
 {% endblock %}""",
 
-    "songs.html": """{% extends "base.html" %}{% block body %}
-<h1>Songs</h1>
-<div class="card">
- <form method="get" class="row"><input type="hidden" name="status" value="{{ status }}">
-  <input type="search" name="q" value="{{ q }}" placeholder="Search titles…"><button class="alt">Search</button></form>
- <p class="filters">{% for k in ['all','done','pending','skipped','failed','excluded'] %}
-  <a href="{{ url_for('songs', status=k, q=q) }}" class="{{ 'on' if status==k }}">{{ k }} ({{ counts[k] }})</a>{% endfor %}</p>
+    "songs_list.html": """<p class="filters">{% for k in ['all','processing','queued','pending','done','skipped','failed','excluded'] %}{% if k == 'all' or counts[k] or status == k %}
+  <a href="{{ url_for('songs', status=k, q=q, per_page=per_page) }}" class="{{ 'on' if status==k }}">{{ k }} ({{ counts[k] }})</a>{% endif %}{% endfor %}</p>
  <table><thead><tr><th>Song</th><th>Status</th><th></th></tr></thead><tbody>
  {% for r in rows %}<tr>
   <td>{{ r.title }}
@@ -909,8 +908,8 @@ setInterval(async () => {
    <button class="sm" type="button" onclick="openTune(this)" data-name="{{ r.name }}" data-title="{{ r.title }}"
     data-target="{{ r.eff.target_db }}" data-min="{{ r.eff.min_cut_db }}" data-max="{{ r.eff.max_cut_db }}"
     data-model="{{ r.eff.model }}" data-custom="{{ '1' if r.custom else '' }}" data-stored="{{ r.stored|join(',') }}">Tune…</button>
-   <form class="inline" method="post" action="{{ url_for('song_reprocess') }}"><input type="hidden" name="name" value="{{ r.name }}">
-    <button class="sm alt" title="Delete any guide copy and process again">Reprocess</button></form>
+   {% if r.status not in ('processing', 'queued') %}<form class="inline" method="post" action="{{ url_for('song_reprocess') }}"><input type="hidden" name="name" value="{{ r.name }}">
+    <button class="sm alt" title="Delete any guide copy and process again">Reprocess</button></form>{% endif %}
    {% if r.status == 'skipped' %}<form class="inline" method="post" action="{{ url_for('song_reprocess') }}"><input type="hidden" name="name" value="{{ r.name }}"><input type="hidden" name="force" value="1">
     <button class="sm alt" title="Process even though it has a skip tag">Force</button></form>{% endif %}
    {% if r.has_guide %}<form class="inline" method="post" action="{{ url_for('song_exclude') }}" onsubmit="return confirm('Remove the guide copy and never make one for this song? (Reprocess or Tune brings it back.)')"><input type="hidden" name="name" value="{{ r.name }}">
@@ -920,6 +919,31 @@ setInterval(async () => {
   </td></tr>
  {% else %}<tr><td colspan="3" class="mute">No songs here.</td></tr>{% endfor %}
  </tbody></table>
+ {% include "pager.html" %}
+""",
+
+    "pager.html": """<div class="pager">
+ <span class="mute">{{ shown_from }}–{{ shown_to }} of {{ total }}</span>
+ {% if pages > 1 %}
+  {% if pg > 1 %}<a href="{{ url_for('songs', status=status, q=q, per_page=per_page, page=pg-1) }}">‹ Prev</a>{% endif %}
+  {% for n in page_links %}{% if n %}{% if n == pg %}<span class="cur">{{ n }}</span>{% else %}<a href="{{ url_for('songs', status=status, q=q, per_page=per_page, page=n) }}">{{ n }}</a>{% endif %}{% else %}<span class="gap">…</span>{% endif %}{% endfor %}
+  {% if pg < pages %}<a href="{{ url_for('songs', status=status, q=q, per_page=per_page, page=pg+1) }}">Next ›</a>{% endif %}
+ {% endif %}
+ <span class="sp" style="flex:1"></span>
+ <label class="mute" style="margin:0;font-weight:400">Songs per page
+  <select onchange="location.href='{{ url_for('songs', status=status, q=q) }}' + (('{{ url_for('songs', status=status, q=q) }}'.includes('?')) ? '&' : '?') + 'per_page=' + this.value">
+   {% for n in [10, 20, 50, 100, 0] %}<option value="{{ n }}" {{ 'selected' if per_page == n }}>{{ n if n else 'All' }}</option>{% endfor %}
+  </select></label>
+</div>
+""",
+
+    "songs.html": """{% extends "base.html" %}{% block body %}
+<h1>Songs</h1>
+<div class="card">
+ <form method="get" class="row"><input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="per_page" value="{{ per_page }}">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search titles…"><button class="alt">Search</button>
+  {% if q %}<a class="btn alt" href="{{ url_for('songs', status=status, per_page=per_page) }}" style="background:#556;color:#fff">Clear</a>{% endif %}</form>
+ <div id="song-list">{% include "songs_list.html" %}</div>
 </div>
 
 <dialog id="tune">
@@ -978,13 +1002,18 @@ function updateTuneTimes() {
     : "No stored vocal track for this choice yet: the first full run separates it (slow), and after that re-tunes are quick.";
 }
 document.getElementById("t-model").addEventListener("change", updateTuneTimes);
-{% if refresh %}
-// Something is being processed or queued: refresh to show progress, unless you're busy here.
-setTimeout(function again() {
-  const busy = document.getElementById("tune").open || [...document.querySelectorAll("audio")].some(a => !a.paused);
-  if (busy) { setTimeout(again, 20000); } else { location.reload(); }
-}, 20000);
-{% endif %}
+// Live update of the list every 10 s, without reloading the page. Pauses while the Tune
+// pop-up is open, audio is playing, or the tab is hidden, so nothing is interrupted.
+setInterval(async () => {
+  if (document.hidden || document.getElementById("tune").open) return;
+  if ([...document.querySelectorAll("audio")].some(a => !a.paused)) return;
+  try {
+    const r = await fetch("{{ url_for('songs_live') }}" + location.search, {headers: {"Accept": "application/json"}});
+    if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return;
+    const d = await r.json();
+    if (d.html !== window.__lastList) { document.getElementById("song-list").innerHTML = d.html; window.__lastList = d.html; }
+  } catch (e) {}
+}, 10000);
 </script>
 {% endblock %}""",
 }
@@ -1049,12 +1078,17 @@ def song_rows():
         if status == "queued":
             status = "pending"
         reason = e.get("reason", "waiting" if status == "pending" else "")
-        if f.name == busy:
-            if kind == "backlog":
-                status = "pending"
-            reason = {"backlog": "processing now…", "full": "processing now (on demand)…",
-                      "preview": "making a preview…"}.get(kind, "processing now…")
         own = own_all.get(f.name)
+        queued_full = any(j["name"] == f.name and j["kind"] == "full" and not (f.name == busy and kind == "full")
+                          for j in jobs)
+        if f.name == busy and kind in ("backlog", "full"):
+            status = "processing"
+            reason = "processing now (on demand)…" if kind == "full" else "processing now…"
+        elif f.name == busy and kind == "preview":
+            reason = "making a preview…"
+        elif queued_full:
+            status = "queued"
+            reason = "waiting in the on-demand queue"
         eff = {k: (own or {}).get(k, base[k]) for k in TUNE_KEYS}
         queued = [j["kind"] for j in jobs if j["name"] == f.name and not (f.name == busy and j["kind"] == kind)]
         prev = prev_all.get(f.name)
@@ -1311,26 +1345,57 @@ def reprocess_all():
     return redirect(url_for("dashboard"))
 
 
-@app.get("/songs")
-@login_required
-def songs():
+def songs_context():
     status = request.args.get("status", "all")
     q = request.args.get("q", "").strip()
+    try:
+        per_page = int(request.args.get("per_page", session.get("per_page", 20)))
+    except ValueError:
+        per_page = 20
+    per_page = per_page if per_page in (0, 10, 20, 50, 100) else 20
+    session["per_page"] = per_page  # remembered between visits
     rows = song_rows()
     counts = counts_of(rows)
     if status != "all":
         rows = [r for r in rows if r["status"] == status]
     if q:
         rows = [r for r in rows if q.lower() in r["title"].lower()]
-    with lock:
-        busy = current["song"]
+    total = len(rows)
+    pages = max(1, -(-total // per_page)) if per_page else 1
+    try:
+        pg = min(max(int(request.args.get("page", 1)), 1), pages)
+    except ValueError:
+        pg = 1
+    if per_page:
+        rows = rows[(pg - 1) * per_page: pg * per_page]
+    shown_from = (pg - 1) * per_page + 1 if (per_page and total) else (1 if total else 0)
+    shown_to = shown_from + len(rows) - 1 if total else 0
+    # page numbers to show: first, last, and two either side of the current page
+    near = {1, pages, *range(pg - 2, pg + 3)}
+    page_links, last = [], 0
+    for n in sorted(x for x in near if 1 <= x <= pages):
+        if n - last > 1:
+            page_links.append(None)
+        page_links.append(n)
+        last = n
+    return dict(rows=rows, counts=counts, status=status, q=q, per_page=per_page, pg=pg, pages=pages,
+                total=total, shown_from=shown_from, shown_to=shown_to, page_links=page_links)
+
+
+@app.get("/songs")
+@login_required
+def songs():
     rates = {m: processing_rate(m)[0] for m in MODELS}
     times = {m: {"preview": fmt_span(PREVIEW_SECONDS * r + 50), "full": fmt_span(220 * r + 20) + " for a typical song"}
              for m, r in rates.items()}
-    refresh = bool(busy or queued_jobs())
-    return render_template("songs.html", page="songs", title="Songs", rows=rows, counts=counts, status=status, q=q,
-                           models=MODELS, preview_seconds=PREVIEW_SECONDS,
-                           preview_time=times[get_settings()["model"]]["preview"], times=times, refresh=refresh)
+    return render_template("songs.html", page="songs", title="Songs", models=MODELS, preview_seconds=PREVIEW_SECONDS,
+                           preview_time=times[get_settings()["model"]]["preview"], times=times, **songs_context())
+
+
+@app.get("/songs/live")
+@login_required
+def songs_live():
+    return {"html": render_template("songs_list.html", **songs_context())}
 
 
 @app.post("/song/reprocess")
