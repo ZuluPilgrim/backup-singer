@@ -32,7 +32,7 @@ from datetime import timedelta
 from functools import wraps
 from pathlib import Path
 
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, redirect, render_template, request, send_file, session, url_for
 from jinja2 import DictLoader
 
 # ── Fixed configuration (environment) ─────────────────────────────────────────
@@ -42,6 +42,12 @@ WORK = Path(os.environ.get("WORK_DIR", "/work"))
 STATE_FILE = STATE_DIR / "state.json"
 SETTINGS_FILE = STATE_DIR / "settings.json"
 SECRET_FILE = STATE_DIR / "secret.key"
+SONG_SETTINGS_FILE = STATE_DIR / "song_settings.json"  # per-song settings saved from the Tune pop-up
+ONDEMAND_FILE = STATE_DIR / "ondemand.json"            # on-demand queue (survives restarts)
+PREVIEWS_FILE = STATE_DIR / "previews.json"
+PREVIEW_DIR = STATE_DIR / "previews"
+PREVIEW_SECONDS = int(os.environ.get("PREVIEW_SECONDS", "45"))
+TUNE_KEYS = ("target_db", "min_cut_db", "max_cut_db", "model")
 SUFFIX = os.environ.get("SUFFIX", " (Guide Vocal)")
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", "/cache/models"))
 ROFORMER_OVERLAP = int(os.environ.get("ROFORMER_OVERLAP", "2"))  # 2 = fastest; 4 = model default, ~1.7x slower
@@ -86,7 +92,7 @@ DEFAULTS = {
 lock = threading.RLock()
 wake = threading.Event()
 LOG = collections.deque(maxlen=200)
-current = {"song": None, "since": None, "proc": None}
+current = {"song": None, "since": None, "proc": None, "kind": None, "length": None}
 
 
 def log(msg):
@@ -132,6 +138,66 @@ def drop_state(keys):
 def get_settings():
     with lock:
         return dict(settings)
+
+
+song_settings = read_json(SONG_SETTINGS_FILE, {})
+ondemand = read_json(ONDEMAND_FILE, [])
+previews = read_json(PREVIEWS_FILE, {})
+
+
+def cfg_for(name, base=None):
+    """Global settings with this song's own Tune settings (if any) on top."""
+    base = dict(base or get_settings())
+    with lock:
+        own = dict(song_settings.get(name, {}))
+    base.update({k: v for k, v in own.items() if k in TUNE_KEYS})
+    return base
+
+
+def parse_tune(form):
+    """Validate target/cut/model fields from a form. Raises ValueError."""
+    try:
+        out = {
+            "target_db": min(max(float(form["target_db"]), 0), 40),
+            "min_cut_db": min(max(float(form["min_cut_db"]), 0), 20),
+            "max_cut_db": min(max(float(form["max_cut_db"]), 1), 60),
+        }
+    except (KeyError, ValueError):
+        raise ValueError("couldn't read those numbers")
+    out["model"] = form.get("model") if form.get("model") in MODELS else "lead"
+    return out
+
+
+def enqueue(name, kind):
+    """Add an on-demand job ("full" or "preview"). Replaces the same request if it's already queued."""
+    with lock:
+        ondemand[:] = [j for j in ondemand if not (j["name"] == name and j["kind"] == kind)]
+        ondemand.append({"id": secrets.token_hex(4), "name": name, "kind": kind, "at": time.strftime("%Y-%m-%d %H:%M:%S")})
+        write_json(ONDEMAND_FILE, ondemand)
+    wake.set()
+
+
+def drop_jobs(pred):
+    with lock:
+        before = len(ondemand)
+        ondemand[:] = [j for j in ondemand if not pred(j)]
+        write_json(ONDEMAND_FILE, ondemand)
+        return before - len(ondemand)
+
+
+def queued_jobs():
+    with lock:
+        return [dict(j) for j in ondemand]
+
+
+def preview_token(name):
+    return hashlib.sha256(("preview:" + name).encode()).hexdigest()[:20]
+
+
+def set_preview(name, **entry):
+    with lock:
+        previews[name] = entry
+        write_json(PREVIEWS_FILE, previews)
 
 
 # ── Song helpers ──────────────────────────────────────────────────────────────
@@ -248,30 +314,41 @@ def fmt_span(seconds):
 
 
 def estimate(rows):
-    """Time left for all pending songs, or None if nothing is pending."""
+    """Time left for the current job, on-demand jobs and pending backlog songs, or None if there's nothing to do."""
     cfg = get_settings()
-    rate, measured = processing_rate(cfg["model"])
     rx = skip_regex(cfg["skip_tags"])
     with lock:
         cur = dict(current)
         st = dict(state)
+    jobs = queued_jobs()
+    rate0, measured = processing_rate(cfg["model"])
+
+    def cost(name, length):
+        rate, _ = processing_rate(cfg_for(name, cfg)["model"])
+        return length * rate + 20  # + ffmpeg/model overhead per song
+
     left, count, current_left = 0.0, 0, None
-    for r in rows:
-        if r["status"] != "pending":
-            continue
-        path = SONGS / r["name"]
-        if r["name"] == cur["song"]:
-            elapsed = time.time() - (cur["since"] or time.time())
-            current_left = max(duration_of(path) * rate + 20 - elapsed, 30)
-            left += current_left
-            count += 1
-            continue
-        if rx and rx.search(r["title"]) and not st.get(r["name"], {}).get("force"):
-            continue  # will be skipped by tag in a moment
-        left += duration_of(path) * rate + 20  # + ffmpeg/model overhead per song
+    if cur["song"]:
+        elapsed = time.time() - (cur["since"] or time.time())
+        current_left = max(cost(cur["song"], cur["length"] or duration_of(SONGS / cur["song"])) - elapsed, 30)
+        left += current_left
         count += 1
+    for j in jobs:
+        if j["name"] == cur["song"] and j["kind"] == cur["kind"]:
+            continue  # that's the one running now
+        left += cost(j["name"], PREVIEW_SECONDS if j["kind"] == "preview" else duration_of(SONGS / j["name"]))
+        count += 1
+    if not cfg["paused"]:
+        for r in rows:
+            if r["status"] != "pending" or r["name"] == cur["song"]:
+                continue
+            if rx and rx.search(r["title"]) and not st.get(r["name"], {}).get("force"):
+                continue  # will be skipped by tag in a moment
+            left += cost(r["name"], duration_of(SONGS / r["name"]))
+            count += 1
     if not count:
         return None
+
     def clock(seconds_from_now):
         t = time.localtime(time.time() + seconds_from_now)
         same_day = time.strftime("%Y%m%d", t) == time.strftime("%Y%m%d")
@@ -374,12 +451,15 @@ def separate_child(wav, out_dir, model_file):
     sep.separate(str(wav), custom_output_names={"Vocals": "vocal"})
 
 
-def process(src, cfg):
+def process(src, cfg, clip=None, preview_to=None):
+    """Make the guide copy of src. With clip=(start, seconds) and preview_to=(orig_path, guide_path),
+    make a short audio-only preview instead, and don't touch the song's guide copy."""
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmpdir:
         tmp = Path(tmpdir)
         wav = tmp / "input.wav"
-        run(["ffmpeg", "-y", "-hide_banner", "-i", str(src), "-vn", "-ac", "2", "-ar", "44100", str(wav)], track=True)
+        cut = ["-ss", f"{clip[0]:.2f}", "-t", f"{clip[1]:.2f}"] if clip else []
+        run(["ffmpeg", "-y", "-hide_banner", *cut, "-i", str(src), "-vn", "-ac", "2", "-ar", "44100", str(wav)], track=True)
         vocal = separate_vocals(wav, tmp, cfg["model"])
 
         # Music = original minus the vocal stem. Keeps the music bit-identical
@@ -391,29 +471,43 @@ def process(src, cfg):
         v, m = loudness(vocal), loudness(rest)
         what = "lead vocal" if cfg["model"] == "lead" else "vocals"
         if v < -60:
-            return "skipped", f"no {what} found"
-        gain = (m - cfg["target_db"]) - v
-        if gain > -cfg["min_cut_db"]:
+            if not preview_to:
+                return "skipped", f"no {what} found"
+            gain = 0.0
+        else:
+            gain = (m - cfg["target_db"]) - v
+        if not preview_to and gain > -cfg["min_cut_db"]:
             return "skipped", f"{what} already {m - v:.1f} dB under the music"
-        gain = max(gain, -cfg["max_cut_db"])
+        gain = max(min(gain, 0.0), -cfg["max_cut_db"])
         k = 1 - 10 ** (gain / 20)  # fraction of the vocal stem to take away
+        def mix(a, b):  # original audio input a, vocal stem input b
+            return f"[{a}:a][{b}:a]amerge=inputs=2,pan=stereo|c0=c0-{k:.5f}*c2|c1=c1-{k:.5f}*c3,alimiter=limit=0.95[a]"
+        summary = f"{what} turned down {-gain:.1f} dB (target {cfg['target_db']:g} dB, {MODELS[cfg['model']]['short']})"
+
+        if preview_to:
+            orig_out, guide_out = preview_to
+            PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+            run(["ffmpeg", "-y", "-hide_banner", "-i", str(wav), "-c:a", "aac", "-b:a", "160k", str(orig_out)], track=True)
+            run(["ffmpeg", "-y", "-hide_banner", "-i", str(wav), "-i", str(vocal),
+                 "-filter_complex", mix(0, 1), "-map", "[a]", "-c:a", "aac", "-b:a", "160k", str(guide_out)], track=True)
+            return "done", summary
 
         mixed = tmp / "out.mp4"
         run([
             "ffmpeg", "-y", "-hide_banner",
             "-i", str(src), "-i", str(wav), "-i", str(vocal),
-            "-filter_complex",
-            f"[1:a][2:a]amerge=inputs=2,pan=stereo|c0=c0-{k:.5f}*c2|c1=c1-{k:.5f}*c3,alimiter=limit=0.95[a]",
+            "-filter_complex", mix(1, 2),
             "-map", "0:v:0?", "-map", "[a]",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
             str(mixed),
         ], track=True)
 
+        # Swap in the new copy in one step: any existing guide copy stays playable until now.
         dest = guide_path(src)
         part = dest.with_name("." + dest.name + ".part")  # hidden, so PiKaraoke ignores it until done
         shutil.copyfile(mixed, part)
         os.replace(part, dest)
-        return "done", f"{what} turned down {-gain:.1f} dB (target {cfg['target_db']:g} dB, {MODELS[cfg['model']]['short']})"
+        return "done", summary
 
 
 def sync_pikaraoke():
@@ -441,68 +535,116 @@ def sync_in_background(reason):
     threading.Thread(target=go, daemon=True).start()
 
 
+def next_backlog_song(cfg):
+    """The next backlog song that needs processing (recording skips along the way), or None."""
+    for f in song_files():
+        key = f.name
+        with lock:
+            entry = state.get(key)
+        if entry and entry.get("status") != "queued":
+            continue
+        own = cfg_for(key, cfg)
+        if not (entry and entry.get("force")):
+            rx = skip_regex(own["skip_tags"])
+            tag = rx.search(title_of(f)) if rx else None
+            if tag:
+                set_state(key, status="skipped", reason=f"skip tag {tag.group(0)!r} in title")
+                log(f"SKIP {key}: skip tag {tag.group(0)!r} in title")
+                continue
+        if guide_path(f).exists():
+            set_state(key, status="done", reason="guide vocal copy already exists")
+            continue
+        try:
+            if not entry and time.time() - f.stat().st_mtime < SETTLE:
+                continue  # probably still downloading; pick it up next pass
+        except FileNotFoundError:
+            continue
+        return f
+    return None
+
+
+def run_job(f, cfg, kind):
+    """Process one song. kind: "backlog", "full" (on demand) or "preview" (on demand, short clip)."""
+    key = f.name
+    label = {"backlog": "", "full": " (on demand)", "preview": " (preview)"}[kind]
+    if kind == "preview":
+        dur = duration_of(f)
+        length = min(PREVIEW_SECONDS, dur) if dur else PREVIEW_SECONDS
+        start = max(0.0, min(dur / 3, dur - length)) if dur else 0.0
+        token = preview_token(key)
+        files = (PREVIEW_DIR / f"{token}-orig.m4a", PREVIEW_DIR / f"{token}-guide.m4a")
+        set_preview(key, status="working", settings={k: cfg[k] for k in TUNE_KEYS}, at=time.strftime("%Y-%m-%d %H:%M"))
+    else:
+        length = duration_of(f)
+    log(f"START {key}{label}" + (f": target {cfg['target_db']:g} dB, {MODELS[cfg['model']]['short']}" if label else ""))
+    CANCEL.clear()
+    REQUEUE.clear()
+    with lock:
+        current.update(song=key, since=time.time(), kind=kind, length=length)
+    t0 = time.time()
+    try:
+        if kind == "preview":
+            status, reason = process(f, cfg, clip=(start, length), preview_to=files)
+        else:
+            status, reason = process(f, cfg)
+    except Cancelled:
+        status, reason = "stopped", "stopped in portal"
+    except subprocess.CalledProcessError as e:
+        tail = (e.stderr or "").strip().splitlines()[-5:]
+        status, reason = "failed", " | ".join(tail) or str(e)
+    except Exception as e:  # keep the worker alive whatever happens
+        status, reason = "failed", repr(e)
+    secs = round(time.time() - t0)
+    with lock:
+        current.update(song=None, since=None, kind=None, length=None)
+
+    if kind == "preview":
+        set_preview(key, status="ready" if status == "done" else status, reason=reason, token=token,
+                    settings={k: cfg[k] for k in TUNE_KEYS}, at=time.strftime("%Y-%m-%d %H:%M"), seconds=secs)
+        log(f"PREVIEW {'READY' if status == 'done' else status.upper()} {key}: {reason} ({secs} s)")
+        return
+    if status == "stopped":
+        if kind == "backlog" and REQUEUE.is_set():
+            log(f"STOPPED {key}: back to pending (Stop all)")
+            return
+        if kind == "full":
+            log(f"STOPPED {key} (on demand): the existing guide copy, if any, is unchanged")
+            return
+        status, reason = "skipped", "stopped in portal (use Reprocess to try again)"
+
+    with lock:
+        still_wanted = kind == "full" or key not in state or state[key].get("status") == "queued"
+    if still_wanted:
+        set_state(key, status=status, reason=reason + (" · on demand" if kind == "full" else ""), seconds=secs,
+                  at=time.strftime("%Y-%m-%d %H:%M"), duration=round(length, 1), model=cfg["model"])
+    log(f"{status.upper()} {key}{label}: {reason} ({secs} s)")
+    if status == "done" and get_settings()["auto_sync"]:
+        # Rescan straight after each new copy, so it shows up in PiKaraoke straight away.
+        ok, msg = sync_pikaraoke()
+        log(msg)
+
+
 def worker():
     log(f"Backup Singer started: songs={SONGS}, settings={get_settings()}")
     while True:
-        for f in song_files():
-            cfg = get_settings()  # re-read before every song, so portal changes apply straight away
-            if cfg["paused"]:
-                break
-            key = f.name
-            with lock:
-                entry = state.get(key)
-            if entry and entry.get("status") != "queued":
+        # 1. On-demand jobs first, in the order they were asked for, even while the backlog is paused.
+        jobs = queued_jobs()
+        if jobs:
+            job = jobs[0]
+            f = SONGS / job["name"]
+            if f.is_file():
+                run_job(f, cfg_for(job["name"]), job["kind"])
+            else:
+                log(f"Skipped on-demand job for {job['name']}: the file is gone")
+            drop_jobs(lambda j: j["id"] == job["id"])  # removed only once done, so a restart doesn't lose it
+            continue
+        # 2. Then the backlog, one song at a time (so new on-demand jobs get in next).
+        cfg = get_settings()
+        if not cfg["paused"]:
+            f = next_backlog_song(cfg)
+            if f:
+                run_job(f, cfg_for(f.name, cfg), "backlog")
                 continue
-            force = bool(entry and entry.get("force"))
-            if not force:
-                rx = skip_regex(cfg["skip_tags"])
-                tag = rx.search(title_of(f)) if rx else None
-                if tag:
-                    set_state(key, status="skipped", reason=f"skip tag {tag.group(0)!r} in title")
-                    log(f"SKIP {key}: skip tag {tag.group(0)!r} in title")
-                    continue
-            if guide_path(f).exists():
-                set_state(key, status="done", reason="guide vocal copy already exists")
-                continue
-            try:
-                if not entry and time.time() - f.stat().st_mtime < SETTLE:
-                    continue  # probably still downloading; pick it up next pass
-            except FileNotFoundError:
-                continue
-
-            log(f"START {key}")
-            dur = duration_of(f)
-            CANCEL.clear()
-            REQUEUE.clear()
-            with lock:
-                current.update(song=key, since=time.time())
-            t0 = time.time()
-            try:
-                status, reason = process(f, cfg)
-            except Cancelled:
-                if REQUEUE.is_set():
-                    status, reason = "requeued", "stopped by Stop all; back to pending"
-                else:
-                    status, reason = "skipped", "stopped in portal (use Reprocess to try again)"
-            except subprocess.CalledProcessError as e:
-                tail = (e.stderr or "").strip().splitlines()[-5:]
-                status, reason = "failed", " | ".join(tail) or str(e)
-            except Exception as e:  # keep the loop alive whatever happens
-                status, reason = "failed", repr(e)
-            secs = round(time.time() - t0)
-            with lock:
-                current.update(song=None, since=None)
-                still_wanted = key in state and state[key].get("status") == "queued" or key not in state
-            if still_wanted and status != "requeued":
-                set_state(key, status=status, reason=reason, seconds=secs, at=time.strftime("%Y-%m-%d %H:%M"),
-                          duration=round(dur, 1), model=cfg["model"])
-            log(f"{status.upper()} {key}: {reason} ({secs} s)")
-            if status == "done" and get_settings()["auto_sync"]:
-                # Rescan straight after each new copy, so it shows up in PiKaraoke
-                # without waiting for the whole backlog to finish.
-                ok, msg = sync_pikaraoke()
-                log(msg)
-
         wake.wait(POLL)
         wake.clear()
 
@@ -510,7 +652,7 @@ def worker():
 # ── Web portal ────────────────────────────────────────────────────────────────
 TEMPLATES = {
     "status.html": """ <h2>Status</h2>
- <p>{% if cur.song %}<span class="st working">Working</span> {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
+ <p>{% if cur.song %}<span class="st working">Working</span>{% if cur.kind == 'full' %} <span class="badge q">on demand</span>{% elif cur.kind == 'preview' %} <span class="badge q">preview</span>{% endif %} {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
   {% if s.paused %}<span class="st excluded">Pausing after this song</span>{% endif %}</p>
  <p class="row">
   <form class="inline" method="post" action="{{ url_for('stop_current') }}" onsubmit="return confirm('Stop processing this song now? It will be marked as skipped. Use Reprocess on the Songs page to try it again later.')"><button class="sm bad">Stop current song</button></form>
@@ -520,6 +662,9 @@ TEMPLATES = {
  {% elif s.paused %}<p><span class="st excluded">Paused</span> Processing is paused.
   <form class="inline" method="post" action="{{ url_for('resume') }}"><button class="sm">Resume</button></form></p>
  {% else %}<p><span class="st done">Idle</span> Waiting for new songs.</p>{% endif %}
+ {% if jobs %}<p><b>Next, on demand:</b></p>
+ <ol class="mute" style="margin-top:-.4rem">{% for j in jobs %}<li>{{ j.title }} · {{ 'preview' if j.kind == 'preview' else 'full song' }}
+  <form class="inline" method="post" action="{{ url_for('queue_remove') }}"><input type="hidden" name="id" value="{{ j.id }}"><button class="sm alt" title="Remove from the queue">×</button></form></li>{% endfor %}</ol>{% endif %}
  {% if eta %}<p><b>{{ eta.songs }} song{{ 's' if eta.songs != 1 }} to go: about {{ eta.left }}</b> ({{ eta.finish }}){% if s.paused and not cur.song %} once resumed{% endif %}
   {% if eta.current_left %}<br>Approximate time to completion for current song: <b>{{ eta.current_left }}</b> ({{ eta.current_finish }}){% endif %}
   <br><small>{{ eta.basis }}. Songs with a skip tag aren't counted.</small></p>{% endif %}
@@ -547,6 +692,13 @@ TEMPLATES = {
  .card{background:var(--card);border-radius:8px;padding:1rem 1.2rem;margin-bottom:1rem}
  h1{font-size:1.5rem;margin:.2rem 0 1rem} h2{font-size:1.15rem;margin:.2rem 0 .8rem}
  select{max-width:100% !important}
+ .badge{font-size:.72rem;font-weight:700;background:var(--bar);padding:.1rem .45rem;border-radius:4px;margin-left:.35rem;white-space:nowrap}
+ .badge.q{background:var(--warn);color:#222}
+ .pv{margin-top:.5rem;padding:.5rem .7rem;background:#1b2020;border-radius:6px}
+ .pv .players label{display:inline-flex;align-items:center;gap:.4rem;margin:.3rem 1rem .3rem 0;font-weight:600}
+ .pv audio{height:32px;max-width:260px}
+ dialog{background:var(--card);color:var(--fg);border:1px solid #556;border-radius:10px;max-width:760px;width:94%;padding:1.2rem 1.4rem}
+ dialog::backdrop{background:rgba(0,0,0,.6)}
  label{display:block;margin:.6rem 0 .2rem;font-weight:600} small,.mute{color:var(--mute)}
  select,input[type=number],input[type=text],input[type=password],input[type=search]{background:#1b2020;color:var(--fg);border:1px solid #556;border-radius:5px;padding:.45rem .6rem;width:100%;max-width:420px}
  button,.btn{background:var(--acc);color:#012;border:0;border-radius:5px;padding:.45rem .9rem;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block}
@@ -662,11 +814,32 @@ setInterval(async () => {
   <a href="{{ url_for('songs', status=k, q=q) }}" class="{{ 'on' if status==k }}">{{ k }} ({{ counts[k] }})</a>{% endfor %}</p>
  <table><thead><tr><th>Song</th><th>Status</th><th></th></tr></thead><tbody>
  {% for r in rows %}<tr>
-  <td>{{ r.title }}<br><small>{{ r.reason }}{% if r.seconds %} · {{ r.seconds }} s{% endif %}{% if r.at %} · {{ r.at }}{% endif %}</small></td>
+  <td>{{ r.title }}
+   {% if r.custom %}<span class="badge" title="This song has its own settings">custom: {{ '%g' % r.eff.target_db }} dB{% if r.eff.model == 'all' %} · all vocals{% endif %}</span>{% endif %}
+   {% for q in r.queued %}{% if q == 'full' %}<span class="badge q">on demand: queued</span>{% endif %}{% endfor %}
+   <br><small>{{ r.reason }}{% if r.seconds %} · {{ r.seconds }} s{% endif %}{% if r.at %} · {{ r.at }}{% endif %}</small>
+   {% set p = r.preview %}{% if p %}<div class="pv">
+    <b>Preview</b>
+    {% if p.status == 'queued' %}<small>queued…</small>
+    {% elif p.status == 'working' %}<small>being made… (about {{ preview_time }})</small>
+    {% elif p.status == 'ready' %}<small>{{ p.reason }} · {{ p.at }}</small>
+     <div class="row players">
+      <label>Original <audio controls preload="none" src="{{ url_for('preview_file', token=p.token, which='orig') }}?v={{ p.at|urlencode }}"></audio></label>
+      <label>Guide <audio controls preload="none" src="{{ url_for('preview_file', token=p.token, which='guide') }}?v={{ p.at|urlencode }}"></audio></label>
+     </div>
+     <form method="post" action="{{ url_for('song_tune') }}"><input type="hidden" name="name" value="{{ r.name }}">
+      {% for k, v in p.settings.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <button class="sm" name="action" value="full">Process full song with these settings</button></form>
+    {% else %}<small>{{ p.status }}: {{ p.reason }}</small>{% endif %}
+   </div>{% endif %}
+  </td>
   <td><span class="st {{ r.status }}">{{ r.status }}</span></td>
   <td style="white-space:nowrap">
+   <button class="sm" type="button" onclick="openTune(this)" data-name="{{ r.name }}" data-title="{{ r.title }}"
+    data-target="{{ r.eff.target_db }}" data-min="{{ r.eff.min_cut_db }}" data-max="{{ r.eff.max_cut_db }}"
+    data-model="{{ r.eff.model }}" data-custom="{{ '1' if r.custom else '' }}">Tune…</button>
    <form class="inline" method="post" action="{{ url_for('song_reprocess') }}"><input type="hidden" name="name" value="{{ r.name }}">
-    <button class="sm" title="Delete any guide copy and process again">Reprocess</button></form>
+    <button class="sm alt" title="Delete any guide copy and process again">Reprocess</button></form>
    {% if r.status == 'skipped' %}<form class="inline" method="post" action="{{ url_for('song_reprocess') }}"><input type="hidden" name="name" value="{{ r.name }}"><input type="hidden" name="force" value="1">
     <button class="sm alt" title="Process even though it has a skip tag">Force</button></form>{% endif %}
    {% if r.has_guide or r.status != 'excluded' %}<form class="inline" method="post" action="{{ url_for('song_exclude') }}" onsubmit="return confirm('Remove the guide copy and never make one for this song?')"><input type="hidden" name="name" value="{{ r.name }}">
@@ -674,7 +847,58 @@ setInterval(async () => {
   </td></tr>
  {% else %}<tr><td colspan="3" class="mute">No songs here.</td></tr>{% endfor %}
  </tbody></table>
-</div>{% endblock %}""",
+</div>
+
+<dialog id="tune">
+ <form method="post" action="{{ url_for('song_tune') }}">
+  <h2 id="tune-title" style="margin-bottom:.2rem"></h2>
+  <p class="mute" style="margin-top:0">Skip tags are ignored for songs you tune here. These settings are saved for this song.</p>
+  <input type="hidden" name="name" id="tune-name">
+  <div class="grid">
+   <div><label for="t-target">Target (dB under the music)</label>
+    <input id="t-target" type="number" name="target_db" step="0.5" min="0" max="40">
+    <small>Every 10 dB sounds about half as loud. 6 = strong guide · 10 = balanced · 15 = faint · 20 = barely there.</small></div>
+   <div><label for="t-min">Minimum cut (dB)</label>
+    <input id="t-min" type="number" name="min_cut_db" step="0.5" min="0" max="20">
+    <small>If the song needs less cut than this, no copy is made. Previews ignore it.</small></div>
+   <div><label for="t-max">Maximum cut (dB)</label>
+    <input id="t-max" type="number" name="max_cut_db" step="1" min="1" max="60">
+    <small>Vocals are never turned down by more than this.</small></div>
+  </div>
+  <label for="t-model">Which vocals to turn down</label>
+  <select id="t-model" name="model">{% for key, m in models.items() %}<option value="{{ key }}">{{ m.label }}</option>{% endfor %}</select>
+  <p class="row" style="margin-top:1rem">
+   <button name="action" value="preview" class="alt">Preview {{ preview_seconds }} s (about {{ preview_time }})</button>
+   <button name="action" value="full">Process full song</button>
+   <button type="button" class="alt" onclick="document.getElementById('tune').close()">Cancel</button>
+  </p>
+  <p class="mute"><small>On-demand jobs run after the current song, before the backlog, even while the backlog is paused. The existing guide copy stays playable until the new one is ready.</small></p>
+ </form>
+ <form method="post" action="{{ url_for('song_settings_reset') }}" id="tune-reset" onsubmit="return confirm('Forget this song\'s own settings and use the global ones again?')">
+  <input type="hidden" name="name" id="tune-reset-name"><button class="sm alt">Reset this song to the global settings</button></form>
+</dialog>
+<script>
+function openTune(b) {
+  const d = b.dataset;
+  document.getElementById("tune-title").textContent = d.title;
+  document.getElementById("tune-name").value = d.name;
+  document.getElementById("tune-reset-name").value = d.name;
+  document.getElementById("t-target").value = d.target;
+  document.getElementById("t-min").value = d.min;
+  document.getElementById("t-max").value = d.max;
+  document.getElementById("t-model").value = d.model;
+  document.getElementById("tune-reset").style.display = d.custom ? "" : "none";
+  document.getElementById("tune").showModal();
+}
+{% if refresh %}
+// Something is being processed or queued: refresh to show progress, unless you're busy here.
+setTimeout(function again() {
+  const busy = document.getElementById("tune").open || [...document.querySelectorAll("audio")].some(a => !a.paused);
+  if (busy) { setTimeout(again, 20000); } else { location.reload(); }
+}, 20000);
+{% endif %}
+</script>
+{% endblock %}""",
 }
 
 
@@ -725,19 +949,36 @@ def song_arg():
 def song_rows():
     with lock:
         st = dict(state)
-        busy = current["song"]
+        busy, kind = current["song"], current["kind"]
+        own_all = {k: dict(v) for k, v in song_settings.items()}
+        prev_all = {k: dict(v) for k, v in previews.items()}
+    jobs = queued_jobs()
+    base = get_settings()
     rows = []
     for f in reversed(song_files()):  # newest first
         e = st.get(f.name, {})
         status = e.get("status", "pending")
         if status == "queued":
             status = "pending"
+        reason = e.get("reason", "waiting" if status == "pending" else "")
         if f.name == busy:
-            status, reason = "pending", "processing now…"
-        else:
-            reason = e.get("reason", "waiting" if status == "pending" else "")
+            if kind == "backlog":
+                status = "pending"
+            reason = {"backlog": "processing now…", "full": "processing now (on demand)…",
+                      "preview": "making a preview…"}.get(kind, "processing now…")
+        own = own_all.get(f.name)
+        eff = {k: (own or {}).get(k, base[k]) for k in TUNE_KEYS}
+        queued = [j["kind"] for j in jobs if j["name"] == f.name and not (f.name == busy and j["kind"] == kind)]
+        prev = prev_all.get(f.name)
+        if prev and f.name == busy and kind == "preview":
+            prev = {**prev, "status": "working"}
+        elif prev and "preview" in queued:
+            prev = {**prev, "status": "queued"}
+        elif not prev and "preview" in queued:
+            prev = {"status": "queued"}
         rows.append({"name": f.name, "title": title_of(f), "status": status, "reason": reason,
-                     "seconds": e.get("seconds"), "at": e.get("at"), "has_guide": guide_path(f).exists()})
+                     "seconds": e.get("seconds"), "at": e.get("at"), "has_guide": guide_path(f).exists(),
+                     "custom": own, "eff": eff, "queued": queued, "preview": prev})
     return rows
 
 
@@ -773,9 +1014,11 @@ def logout():
 def status_context():
     rows = song_rows()
     with lock:
-        cur = {"song": current["song"],
+        cur = {"song": current["song"], "kind": current["kind"],
                "mins": round((time.time() - current["since"]) / 60, 1) if current["since"] else 0}
-    return {"s": get_settings(), "cur": cur, "counts": counts_of(rows), "orphans": len(orphan_guides()),
+    jobs = [{**j, "title": title_of(Path(j["name"]))} for j in queued_jobs()
+            if not (j["name"] == cur["song"] and j["kind"] == cur["kind"])]
+    return {"s": get_settings(), "cur": cur, "jobs": jobs, "counts": counts_of(rows), "orphans": len(orphan_guides()),
             "guide_only": len(kept_guides() - {None}), "deletable": len(deletable_originals()),
             "eta": estimate(rows)}
 
@@ -886,6 +1129,9 @@ def stop_all():
         settings["paused"] = True
         write_json(SETTINGS_FILE, settings)
         song = current["song"]
+    cleared = drop_jobs(lambda j: True)
+    if cleared:
+        log(f"Stop all: cleared {cleared} on-demand job(s)")
     if song:
         REQUEUE.set()
         stop_current_job()
@@ -978,7 +1224,13 @@ def songs():
         rows = [r for r in rows if r["status"] == status]
     if q:
         rows = [r for r in rows if q.lower() in r["title"].lower()]
-    return render_template("songs.html", page="songs", title="Songs", rows=rows, counts=counts, status=status, q=q)
+    with lock:
+        busy = current["song"]
+    rate, _ = processing_rate(get_settings()["model"])
+    refresh = bool(busy or queued_jobs())
+    return render_template("songs.html", page="songs", title="Songs", rows=rows, counts=counts, status=status, q=q,
+                           models=MODELS, preview_seconds=PREVIEW_SECONDS,
+                           preview_time=fmt_span(PREVIEW_SECONDS * rate + 50), refresh=refresh)
 
 
 @app.post("/song/reprocess")
@@ -998,6 +1250,62 @@ def song_reprocess():
     return redirect(request.referrer or url_for("songs"))
 
 
+@app.post("/song/tune")
+@login_required
+def song_tune():
+    f = song_arg()
+    try:
+        tune = parse_tune(request.form)
+    except ValueError as e:
+        flash(f"Not queued: {e}.", "error")
+        return redirect(request.referrer or url_for("songs"))
+    kind = "preview" if request.form.get("action") == "preview" else "full"
+    with lock:
+        song_settings[f.name] = tune
+        write_json(SONG_SETTINGS_FILE, song_settings)
+    enqueue(f.name, kind)
+    with lock:
+        busy = current["song"]
+    when = "after the current song" if busy else "now"
+    log(f"Queued {kind} for {f.name}: target {tune['target_db']:g} dB, {MODELS[tune['model']]['short']} (portal)")
+    flash(f"{'Preview' if kind == 'preview' else 'Full song'} queued for {title_of(f)}: starts {when}. "
+          "Its settings are saved for this song.")
+    return redirect(request.referrer or url_for("songs"))
+
+
+@app.post("/song/settings/reset")
+@login_required
+def song_settings_reset():
+    f = song_arg()
+    with lock:
+        song_settings.pop(f.name, None)
+        write_json(SONG_SETTINGS_FILE, song_settings)
+    flash(f"{title_of(f)} now uses the global settings again. Its existing guide copy is unchanged.")
+    return redirect(request.referrer or url_for("songs"))
+
+
+@app.post("/queue/remove")
+@login_required
+def queue_remove():
+    job_id = request.form.get("id", "")
+    with lock:
+        busy = (current["song"], current["kind"])
+    removed = drop_jobs(lambda j: j["id"] == job_id and (j["name"], j["kind"]) != busy)
+    flash("Removed from the on-demand queue." if removed else "That job has already started or finished.")
+    return redirect(request.referrer or url_for("dashboard"))
+
+
+@app.get("/preview/<token>/<which>")
+@login_required
+def preview_file(token, which):
+    if which not in ("orig", "guide") or not re.fullmatch(r"[0-9a-f]{20}", token):
+        abort(404)
+    path = PREVIEW_DIR / f"{token}-{which}.m4a"
+    if not path.is_file():
+        abort(404)
+    return send_file(path, mimetype="audio/mp4", conditional=True, max_age=0)
+
+
 @app.post("/song/exclude")
 @login_required
 def song_exclude():
@@ -1006,6 +1314,7 @@ def song_exclude():
     had = g.exists()
     if had:
         g.unlink()
+    drop_jobs(lambda j: j["name"] == f.name)
     set_state(f.name, status="excluded", reason="guide copy removed in portal", at=time.strftime("%Y-%m-%d %H:%M"))
     log(f"Excluded {f.name} (portal)")
     if had and get_settings()["auto_sync"]:

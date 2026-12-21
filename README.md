@@ -30,7 +30,12 @@ A small web page, protected by PiKaraoke's admin password, where you can:
 - **keep only the guide versions**: delete the originals of songs that have a finished guide copy, with a typed confirmation. Songs without a guide copy are never touched.
 - see an **estimated finish time** for the backlog, learned from your own machine
 - see every song's status (done, pending, skipped, failed or excluded) and why
-- use per-song buttons: **Reprocess**, **Force** (process despite a skip tag) and **Remove copy**
+- **Tune a single song on demand.** Its **Tune…** button opens a pop-up with target, cut limits and model. You can then:
+  - **Preview** about 45 seconds (from a third of the way in) and compare original and guide in the browser, in a few minutes rather than the 20 to 30 a full song takes
+  - **Process the full song**
+
+  On-demand jobs run after the current song, ahead of the backlog, even while the backlog is paused. They ignore skip tags. The settings are remembered for that song (shown with a *custom* badge) and used by Reprocess and Reprocess all. The old guide copy stays playable until the new one is ready.
+- use the other per-song buttons: **Reprocess**, **Force** (process despite a skip tag) and **Remove copy**
 - use the bulk actions: rescan PiKaraoke, retry failed, re-check skipped, remove orphaned copies and reprocess all
 - read the recent activity log
 
@@ -81,6 +86,7 @@ The environment values in compose are the **defaults**. Once you save settings i
 | `SKIP_TAGS` | `Karaoke,Instrumental,(Normal)` | Titles containing any of these, as a whole word in any case, are left alone. Brackets count. |
 | `AUTO_SYNC` | `true` | Asks PiKaraoke to rescan after new copies are made. |
 | `ROFORMER_OVERLAP` | `2` | 2 is the fastest. 4 is the model's own setting: slightly cleaner, about 1.7 times slower. |
+| `PREVIEW_SECONDS` | `45` | Length of a Tune preview. |
 | `ADMIN_PW` | from `.env` | Portal login, also used to trigger PiKaraoke's library sync. |
 | `PIKARAOKE_URL` | `http://pikaraoke:5555` | How Backup Singer reaches PiKaraoke on the compose network. |
 
@@ -105,7 +111,7 @@ Backup Singer is meant for use **inside your home network**. The portal itself s
 
 - Separation isn't perfect. Duets, a doubled lead, or backing vocals mixed loud and centre can leave some lead behind or take some backing with it.
 - It's slow on CPU, so prepare songs ahead of a party rather than on the night.
-- Changing the target or the model only affects songs processed afterwards. Use **Reprocess all** to redo the existing copies.
+- Changing the global target or model only affects songs processed afterwards. Use **Reprocess all** to redo the existing copies, or **Tune…** for one song. Songs with their own settings keep them.
 - Renaming a song in PiKaraoke gives it a new filename, so it gets processed again unless it has a skip tag.
 - After **Delete originals**, those songs can't be reprocessed or re-tuned without downloading them again. Don't remove "(Guide Vocal)" from a kept copy's name either, or it will be treated as an original and turned down a second time.
 
