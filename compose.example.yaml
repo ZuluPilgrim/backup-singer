@@ -35,9 +35,10 @@ services:
       # ── VOCAL_MODEL: which vocals get turned down ──────────────────────────
       #   lead  Mel-Band RoFormer karaoke model. Turns down the LEAD vocal only;
       #         backing vocals and harmonies stay at full volume, like the JBL
-      #         feature. Slower: roughly 2 to 3 times the song's length on a small mini PC.
+      #         feature. Slow on CPU: about 7 to 8 times the song's length on a
+      #         4-core VM, so 20 to 30 minutes for a typical song.
       #   all   Demucs. Turns down ALL voices, lead and backing together.
-      #         Faster: roughly the song's length.
+      #         Several times faster than lead.
       - VOCAL_MODEL=lead
 
       # ── TARGET_DB: how quiet the guide vocal is ────────────────────────────

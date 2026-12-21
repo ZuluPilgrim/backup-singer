@@ -35,7 +35,7 @@ A small web page, protected by PiKaraoke's admin password, where you can:
 
 - PiKaraoke **1.23 or newer**, running in Docker (the official `vicwomg/pikaraoke` image) with an **admin password** set
 - Docker with Compose v2
-- CPU only, no GPU needed. Rough speed per song on a small Intel NUC: **2 to 3 times the song's length** for *lead only*, and about the song's length for *all vocals*
+- CPU only, no GPU needed. It's **slow**: measured on a 4-core VM with 3 cores given to Backup Singer, *lead only* takes about **7 to 8 times the song's length**, so 20 to 30 minutes for a 3 to 4 minute song. *All vocals* (Demucs) is several times faster. Each song is only processed once, so let a backlog run overnight. The portal shows an estimated finish time, learned from your own machine.
 - **6 GB of RAM** available to the container (the lead model peaks at around 3 to 4 GB)
 - About 4 GB of disk for the image, plus the model download (about 870 MB for lead only, about 80 MB for Demucs)
 

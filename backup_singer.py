@@ -174,7 +174,7 @@ def orphan_guides():
 
 
 # ── Time estimates ────────────────────────────────────────────────────────────
-DEFAULT_RATE = {"lead": 2.5, "all": 1.0}  # processing seconds per second of song, until we've measured this host
+DEFAULT_RATE = {"lead": 7.5, "all": 2.0}  # processing seconds per second of song, until we've measured this host
 _durations = {}
 
 
@@ -407,7 +407,6 @@ def sync_in_background(reason):
 def worker():
     log(f"Backup Singer started: songs={SONGS}, settings={get_settings()}")
     while True:
-        made_any = False
         for f in song_files():
             cfg = get_settings()  # re-read before every song, so portal changes apply straight away
             if cfg["paused"]:
@@ -457,11 +456,12 @@ def worker():
                 set_state(key, status=status, reason=reason, seconds=secs, at=time.strftime("%Y-%m-%d %H:%M"),
                           duration=round(dur, 1), model=cfg["model"])
             log(f"{status.upper()} {key}: {reason} ({secs} s)")
-            made_any = made_any or status == "done"
+            if status == "done" and get_settings()["auto_sync"]:
+                # Rescan straight after each new copy, so it shows up in PiKaraoke
+                # without waiting for the whole backlog to finish.
+                ok, msg = sync_pikaraoke()
+                log(msg)
 
-        if made_any and get_settings()["auto_sync"]:
-            ok, msg = sync_pikaraoke()
-            log(msg)
         wake.wait(POLL)
         wake.clear()
 
@@ -552,7 +552,7 @@ TEMPLATES = {
   </div>
   <label for="model">Which vocals to turn down</label>
   <select id="model" name="model">{% for key, m in models.items() %}<option value="{{ key }}" {{ 'selected' if s.model == key }}>{{ m.label }}</option>{% endfor %}</select>
-  <small style="display:block">Lead only takes roughly 2 to 3 times the song's length on a small mini PC. All vocals takes about 1 times.</small>
+  <small style="display:block">Lead only is slow on CPU: about 7 to 8 times the song's length on a 4-core machine. All vocals is several times faster.</small>
   <label for="tags">Skip tags (comma-separated)</label>
   <input id="tags" type="text" name="skip_tags" value="{{ s.skip_tags }}" style="max-width:100%">
   <small>A title containing any of these (whole word, any case) is left alone. Brackets count, so "(Normal)" won't match "The New Normal".</small>

@@ -142,6 +142,6 @@ Open `http://<docker host IP>:5556` and log in with the PiKaraoke admin password
 - **Status** shows what's being processed, the counts and an **estimated finish time**. The estimate starts as a rough guess and then learns from the songs actually processed on your machine. The card refreshes itself every 15 seconds.
 - Press **Rescan PiKaraoke library**. A green bar saying *PiKaraoke library sync: started* confirms that Backup Singer can reach PiKaraoke and that the password is right.
 
-**Notes from the test install:** the existing library had 37 songs, which is roughly 5 to 7 hours of processing for *lead only* on a 4-core VM. To choose which songs go first, tick **Pause processing**, save, then use **Reprocess** on the songs you want from the **Songs** page.
+**Notes from the test install:** the existing library had 37 songs. *Lead only* took 1345 to 1820 seconds per song (22 to 30 minutes, about 7 to 8 times the song's length) on a 4-core VM with `cpus: 3`, so a backlog of that size takes the best part of a day. To choose which songs go first, tick **Pause processing**, save, then use **Reprocess** on the songs you want from the **Songs** page.
 
 <!-- notes from the real install go below each step -->
