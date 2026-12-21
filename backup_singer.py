@@ -491,12 +491,16 @@ def worker():
 # ── Web portal ────────────────────────────────────────────────────────────────
 TEMPLATES = {
     "status.html": """ <h2>Status</h2>
- <p>{% if s.paused %}<span class="st excluded">Paused</span> Processing is paused.
-  <form class="inline" method="post" action="{{ url_for('resume') }}"><button class="sm">Resume</button></form>
- {% elif cur.song %}<span class="st working">Working</span> {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
+ <p>{% if cur.song %}<span class="st working">Working</span> {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
+  {% if s.paused %}<span class="st excluded">Pausing after this song</span>{% endif %}</p>
+ <p class="row">
   <form class="inline" method="post" action="{{ url_for('stop_current') }}" onsubmit="return confirm('Stop processing this song now? It will be marked as skipped. Use Reprocess on the Songs page to try it again later.')"><button class="sm bad">Stop current song</button></form>
-  <form class="inline" method="post" action="{{ url_for('stop_all') }}" onsubmit="return confirm('Stop this song AND pause all processing? The song goes back to pending and starts again when you untick Pause processing.')"><button class="sm alt">Stop all (pause)</button></form>
- {% else %}<span class="st done">Idle</span> Waiting for new songs.{% endif %}</p>
+  {% if s.paused %}<form class="inline" method="post" action="{{ url_for('resume') }}"><button class="sm">Resume</button></form>
+  {% else %}<form class="inline" method="post" action="{{ url_for('stop_all') }}" onsubmit="return confirm('Stop this song AND pause all processing? The song goes back to pending and starts again when you press Resume.')"><button class="sm alt">Stop all (pause)</button></form>{% endif %}
+ </p>
+ {% elif s.paused %}<p><span class="st excluded">Paused</span> Processing is paused.
+  <form class="inline" method="post" action="{{ url_for('resume') }}"><button class="sm">Resume</button></form></p>
+ {% else %}<p><span class="st done">Idle</span> Waiting for new songs.</p>{% endif %}
  {% if eta %}<p><b>{{ eta.songs }} song{{ 's' if eta.songs != 1 }} to go: about {{ eta.left }}</b>, finishing around <b>{{ eta.finish }}</b>{% if s.paused %} once resumed{% endif %}
   <br><small>{{ eta.basis }}. Songs with a skip tag aren't counted.</small></p>{% endif %}
  <div class="stats">
