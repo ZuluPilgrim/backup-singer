@@ -268,6 +268,7 @@ def estimate(rows):
         "left": fmt_span(left),
         "finish": clock(left),
         "current_finish": clock(current_left) if current_left is not None else None,
+        "current_left": fmt_span(current_left) if current_left is not None else None,
         "basis": (f"Estimate based on {measured} song{'s' if measured != 1 else ''} processed on this machine"
                   if measured else "Rough estimate: it gets more accurate once the first song finishes on this machine"),
     }
@@ -506,7 +507,7 @@ TEMPLATES = {
   <form class="inline" method="post" action="{{ url_for('resume') }}"><button class="sm">Resume</button></form></p>
  {% else %}<p><span class="st done">Idle</span> Waiting for new songs.</p>{% endif %}
  {% if eta %}<p><b>{{ eta.songs }} song{{ 's' if eta.songs != 1 }} to go: about {{ eta.left }}</b>{% if s.paused and not cur.song %} once resumed{% endif %}
-  <br>Approximate completion times: {% if eta.current_finish %}Current song – <b>{{ eta.current_finish }}</b>, {% endif %}All songs – <b>{{ eta.finish }}</b>
+  {% if eta.current_left %}<br>Approximate time to completion for current song: <b>{{ eta.current_left }}</b>{% endif %}
   <br><small>{{ eta.basis }}. Songs with a skip tag aren't counted.</small></p>{% endif %}
  <div class="stats">
   {% for k in ['done','pending','skipped','failed','excluded'] %}<div><b>{{ counts[k] }}</b><a href="{{ url_for('songs', status=k) }}" style="color:inherit">{{ k }}</a></div>{% endfor %}
