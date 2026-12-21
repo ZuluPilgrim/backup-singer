@@ -261,7 +261,8 @@ def estimate(rows):
         return None
     def clock(seconds_from_now):
         t = time.localtime(time.time() + seconds_from_now)
-        return time.strftime("%H:%M" if time.strftime("%Y%m%d", t) == time.strftime("%Y%m%d") else "%a %H:%M", t)
+        same_day = time.strftime("%Y%m%d", t) == time.strftime("%Y%m%d")
+        return time.strftime("%H:%M", t) if same_day else f"{time.strftime('%a', t)} {t.tm_mday} {time.strftime('%b %H:%M', t)}"
 
     return {
         "songs": count,
