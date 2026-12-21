@@ -21,6 +21,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -85,7 +86,7 @@ DEFAULTS = {
 lock = threading.RLock()
 wake = threading.Event()
 LOG = collections.deque(maxlen=200)
-current = {"song": None, "since": None}
+current = {"song": None, "since": None, "proc": None}
 
 
 def log(msg):
@@ -200,7 +201,8 @@ def processing_rate(model):
     with lock:
         entries = [e for e in state.values()
                    if e.get("model") == model and e.get("duration") and e.get("seconds")
-                   and e.get("status") in ("done", "skipped")]
+                   and e.get("status") in ("done", "skipped")
+                   and not e.get("reason", "").startswith("stopped in portal")]
     entries = sorted(entries, key=lambda e: e.get("at", ""))[-15:]  # recent songs reflect the current setup best
     secs = sum(e["seconds"] for e in entries)
     dur = sum(e["duration"] for e in entries)
@@ -251,8 +253,32 @@ def estimate(rows):
 
 
 # ── Processing ────────────────────────────────────────────────────────────────
-def run(cmd):
-    return subprocess.run(cmd, check=True, capture_output=True, text=True)
+class Cancelled(Exception):
+    """The current song was stopped from the portal."""
+
+
+CANCEL = threading.Event()
+
+
+def run(cmd, track=False):
+    """Run a command. With track=True it's the current song's job, so the portal can stop it."""
+    if track and CANCEL.is_set():
+        raise Cancelled()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if track:
+        with lock:
+            current["proc"] = proc
+    try:
+        out, err = proc.communicate()
+    finally:
+        if track:
+            with lock:
+                current["proc"] = None
+    if track and CANCEL.is_set():
+        raise Cancelled()
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, out, err)
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def loudness(path):
@@ -262,7 +288,18 @@ def loudness(path):
     return float(json.loads(err[err.rindex("{"): err.rindex("}") + 1])["input_i"])
 
 
-_separator = {"model": None, "obj": None}
+
+def stop_current_job():
+    """Stop whatever the worker is running for the current song."""
+    CANCEL.set()
+    with lock:
+        proc = current.get("proc")
+    if proc and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 def separate_vocals(wav, out_dir, model_key):
@@ -271,32 +308,33 @@ def separate_vocals(wav, out_dir, model_key):
     "lead": Mel-Band RoFormer karaoke model, which takes out the LEAD vocal only;
             backing vocals stay with the music.
     "all":  Demucs, which takes out ALL vocals (lead and backing).
-    """
-    import logging
-    from audio_separator.separator import Separator  # heavy import, only when needed
 
-    model_file = MODELS[model_key]["file"]
-    if _separator["model"] != model_file:  # load once, reuse for later songs (loading takes ~30 s)
-        sep = Separator(
-            log_level=logging.WARNING,
-            model_file_dir=str(MODEL_DIR),
-            output_dir=str(out_dir),
-            output_single_stem="Vocals",
-            normalization_threshold=1.0,  # don't rescale the stem; it's subtracted from the original
-            mdxc_params={"segment_size": 256, "override_model_segment_size": False,
-                         "batch_size": 1, "overlap": ROFORMER_OVERLAP, "pitch_shift": 0},
-        )
-        sep.load_model(model_filename=model_file)
-        _separator.update(model=model_file, obj=sep)
-    sep = _separator["obj"]
-    sep.output_dir = str(out_dir)
-    if getattr(sep, "model_instance", None) is not None:
-        sep.model_instance.output_dir = str(out_dir)
-    sep.separate(str(wav), custom_output_names={"Vocals": "vocal"})
+    Runs in a child process, so "Stop current song" in the portal can end it at once.
+    """
+    run([sys.executable, os.path.abspath(__file__), "--separate", str(wav), str(out_dir), MODELS[model_key]["file"]],
+        track=True)
     out = Path(out_dir) / "vocal.wav"
     if not out.exists():
         raise RuntimeError(f"separator didn't produce a vocal stem in {out_dir}")
     return out
+
+
+def separate_child(wav, out_dir, model_file):
+    """Entry point of the child process started by separate_vocals()."""
+    import logging
+    from audio_separator.separator import Separator
+
+    sep = Separator(
+        log_level=logging.WARNING,
+        model_file_dir=str(MODEL_DIR),
+        output_dir=str(out_dir),
+        output_single_stem="Vocals",
+        normalization_threshold=1.0,  # don't rescale the stem; it's subtracted from the original
+        mdxc_params={"segment_size": 256, "override_model_segment_size": False,
+                     "batch_size": 1, "overlap": ROFORMER_OVERLAP, "pitch_shift": 0},
+    )
+    sep.load_model(model_filename=model_file)
+    sep.separate(str(wav), custom_output_names={"Vocals": "vocal"})
 
 
 def process(src, cfg):
@@ -304,14 +342,14 @@ def process(src, cfg):
     with tempfile.TemporaryDirectory(dir=WORK) as tmpdir:
         tmp = Path(tmpdir)
         wav = tmp / "input.wav"
-        run(["ffmpeg", "-y", "-hide_banner", "-i", str(src), "-vn", "-ac", "2", "-ar", "44100", str(wav)])
+        run(["ffmpeg", "-y", "-hide_banner", "-i", str(src), "-vn", "-ac", "2", "-ar", "44100", str(wav)], track=True)
         vocal = separate_vocals(wav, tmp, cfg["model"])
 
         # Music = original minus the vocal stem. Keeps the music bit-identical
         # to the original rather than using the model's re-synthesised version.
         rest = tmp / "rest.wav"
         run(["ffmpeg", "-y", "-hide_banner", "-i", str(wav), "-i", str(vocal), "-filter_complex",
-             "[0:a][1:a]amerge=inputs=2,pan=stereo|c0=c0-c2|c1=c1-c3[a]", "-map", "[a]", str(rest)])
+             "[0:a][1:a]amerge=inputs=2,pan=stereo|c0=c0-c2|c1=c1-c3[a]", "-map", "[a]", str(rest)], track=True)
 
         v, m = loudness(vocal), loudness(rest)
         what = "lead vocal" if cfg["model"] == "lead" else "vocals"
@@ -332,7 +370,7 @@ def process(src, cfg):
             "-map", "0:v:0?", "-map", "[a]",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
             str(mixed),
-        ])
+        ], track=True)
 
         dest = guide_path(src)
         part = dest.with_name("." + dest.name + ".part")  # hidden, so PiKaraoke ignores it until done
@@ -398,11 +436,14 @@ def worker():
 
             log(f"START {key}")
             dur = duration_of(f)
+            CANCEL.clear()
             with lock:
                 current.update(song=key, since=time.time())
             t0 = time.time()
             try:
                 status, reason = process(f, cfg)
+            except Cancelled:
+                status, reason = "skipped", "stopped in portal (use Reprocess to try again)"
             except subprocess.CalledProcessError as e:
                 tail = (e.stderr or "").strip().splitlines()[-5:]
                 status, reason = "failed", " | ".join(tail) or str(e)
@@ -430,6 +471,7 @@ TEMPLATES = {
     "status.html": """ <h2>Status</h2>
  <p>{% if s.paused %}<span class="st excluded">Paused</span> Processing is paused.
  {% elif cur.song %}<span class="st working">Working</span> {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
+  <form class="inline" method="post" action="{{ url_for('stop_current') }}" onsubmit="return confirm('Stop processing this song now? It will be marked as skipped. Use Reprocess on the Songs page to try it again later.')"><button class="sm bad">Stop current song</button></form>
  {% else %}<span class="st done">Idle</span> Waiting for new songs.{% endif %}</p>
  {% if eta %}<p><b>{{ eta.songs }} song{{ 's' if eta.songs != 1 }} to go: about {{ eta.left }}</b>, finishing around <b>{{ eta.finish }}</b>{% if s.paused %} once resumed{% endif %}
   <br><small>Estimate {{ eta.basis }}. Songs with a skip tag aren't counted.</small></p>{% endif %}
@@ -747,6 +789,21 @@ def drop_where(pred):
     return len(keys)
 
 
+@app.post("/stop-current")
+@login_required
+def stop_current():
+    with lock:
+        song = current["song"]
+    if not song:
+        flash("Nothing is being processed right now.")
+        return redirect(url_for("dashboard"))
+    stop_current_job()
+    log(f"Stop requested for {song} (portal)")
+    flash(f"Stopped: {song}. It's marked as skipped. Use Reprocess to try it again. "
+          "Tick 'Pause processing' as well if you don't want the next song to start.")
+    return redirect(url_for("dashboard"))
+
+
 @app.post("/retry-failed")
 @login_required
 def retry_failed():
@@ -854,4 +911,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 5 and sys.argv[1] == "--separate":
+        separate_child(*sys.argv[2:5])
+    else:
+        main()

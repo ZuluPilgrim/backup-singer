@@ -24,7 +24,8 @@ Songs whose titles contain a **skip tag** (default `Karaoke`, `Instrumental` and
 A small web page, protected by PiKaraoke's admin password, where you can:
 
 - change the target level, cut limits, model and skip tags **live, with no restart**
-- pause and resume processing
+- pause and resume processing, or **stop the current song** straight away
+- see an **estimated finish time** for the backlog, learned from your own machine
 - see every song's status (done, pending, skipped, failed or excluded) and why
 - use per-song buttons: **Reprocess**, **Force** (process despite a skip tag) and **Remove copy**
 - use the bulk actions: rescan PiKaraoke, retry failed, re-check skipped, remove orphaned copies and reprocess all
