@@ -1,0 +1,7 @@
+.git
+.env
+backup-singer-data
+state
+cache
+*.md
+compose*.yaml

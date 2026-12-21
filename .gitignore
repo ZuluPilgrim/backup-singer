@@ -1,0 +1,8 @@
+# Secrets and runtime data: never commit these
+.env
+backup-singer-data/
+state/
+cache/
+*.part
+__pycache__/
+*.pyc

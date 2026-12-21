@@ -1,0 +1,92 @@
+# Backup Singer: add this service to the compose file of your PiKaraoke stack.
+#
+# Assumes:
+#   - PiKaraoke's service is called "pikaraoke" and mounts ./songs
+#   - this repo is cloned into the same folder as ./backup-singer
+#   - PIKARAOKE_ADMIN_PW is set in that folder's .env (see .env.example)
+#
+# Full example of the whole stack: see compose.full-example.yaml
+
+services:
+  backup-singer:
+    build: ./backup-singer          # this repo, cloned into the PiKaraoke stack folder
+    container_name: backup-singer
+    restart: unless-stopped
+    ports:
+      - "5556:8080"           # web portal → NPM proxy host, e.g. backup-singer.example.com
+    environment:
+      - TZ=Pacific/Auckland
+
+      # ── Portal login and PiKaraoke link ────────────────────────────────────
+      # Same admin password as PiKaraoke (from .env). The portal also uses it to
+      # log in to PiKaraoke and trigger a library rescan, so no restarts needed.
+      - ADMIN_PW=${PIKARAOKE_ADMIN_PW}
+      - PIKARAOKE_URL=http://pikaraoke:5555
+      # Tell PiKaraoke to rescan automatically after new guide copies are made.
+      - AUTO_SYNC=true
+
+      # ── Starting values for the settings below ─────────────────────────────
+      # These are the DEFAULTS. Once you save settings in the portal, the
+      # portal's values win (stored in backup-singer-data/state/settings.json).
+      # "Reset to compose defaults" in the portal goes back to these.
+
+      # ── VOCAL_MODEL: which vocals get turned down ──────────────────────────
+      #   lead  Mel-Band RoFormer karaoke model. Turns down the LEAD vocal only;
+      #         backing vocals and harmonies stay at full volume, like the JBL
+      #         feature. Slower: roughly 2 to 3 times the song's length on a small mini PC.
+      #   all   Demucs. Turns down ALL voices, lead and backing together.
+      #         Faster: roughly the song's length.
+      - VOCAL_MODEL=lead
+
+      # ── TARGET_DB: how quiet the guide vocal is ────────────────────────────
+      # How far BELOW the music the vocals end up, in decibels (dB).
+      # It's a target level, not a fixed cut: each song's vocals are measured
+      # and turned down only as far as needed to land here. A song with loud
+      # vocals gets a big cut; one with quiet vocals gets a small one, or none.
+      # So every guide-vocal song ends up sounding about the same.
+      #
+      # In a normal song the vocals are about as loud as the music (0 dB).
+      # Rule of thumb: every 10 dB sounds about HALF as loud to the ear.
+      #
+      #   TARGET_DB   vocals sound roughly...      feel
+      #   ---------   --------------------------   ---------------------------
+      #       0       as loud as the music         original song
+      #       6       2/3 as loud                  strong guide, easy to follow
+      #      10       1/2 as loud                  balanced (default)
+      #      15       1/3 as loud                  faint hint
+      #      20       1/4 as loud                  barely there
+      #      30+      almost gone                  near-karaoke
+      #
+      # Higher number = quieter vocals. Changing it only affects songs
+      # processed after the change (or use "Reprocess all" in the portal).
+      - TARGET_DB=10
+
+      # Skip a song if it needs less cut than this. 2 dB is barely audible,
+      # so it's not worth making a copy.
+      - MIN_CUT_DB=2
+
+      # Safety limit: vocals are never turned down by more than this.
+      - MAX_CUT_DB=40
+
+      # Comma-separated. A title containing any of these (whole word, any case)
+      # is left as-is and never processed. Brackets count, so "(Normal)" only
+      # matches "(Normal)", not "The New Normal".
+      - SKIP_TAGS=Karaoke,Instrumental,(Normal)
+
+      # Lead model quality vs speed: 2 = fastest (default), 4 = the model's own
+      # setting, slightly cleaner but about 1.7 times slower.
+      - ROFORMER_OVERLAP=2
+
+      # CPU threads for the separation. Keep this equal to "cpus" below.
+      - OMP_NUM_THREADS=3
+    volumes:
+      - ./songs:/songs
+      - ./backup-singer-data/state:/state
+      - ./backup-singer-data/cache:/cache
+    cpus: "3"                 # leave the host some headroom
+    mem_limit: 6g             # the lead model peaks around 3 to 4 GB; the VM needs this much free
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
