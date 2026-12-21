@@ -242,14 +242,15 @@ def estimate(rows):
     with lock:
         cur = dict(current)
         st = dict(state)
-    left, count = 0.0, 0
+    left, count, current_left = 0.0, 0, None
     for r in rows:
         if r["status"] != "pending":
             continue
         path = SONGS / r["name"]
         if r["name"] == cur["song"]:
             elapsed = time.time() - (cur["since"] or time.time())
-            left += max(duration_of(path) * rate + 20 - elapsed, 30)
+            current_left = max(duration_of(path) * rate + 20 - elapsed, 30)
+            left += current_left
             count += 1
             continue
         if rx and rx.search(r["title"]) and not st.get(r["name"], {}).get("force"):
@@ -258,14 +259,17 @@ def estimate(rows):
         count += 1
     if not count:
         return None
-    finish = time.localtime(time.time() + left)
-    same_day = time.strftime("%Y%m%d", finish) == time.strftime("%Y%m%d")
+    def clock(seconds_from_now):
+        t = time.localtime(time.time() + seconds_from_now)
+        return time.strftime("%H:%M" if time.strftime("%Y%m%d", t) == time.strftime("%Y%m%d") else "%a %H:%M", t)
+
     return {
         "songs": count,
         "left": fmt_span(left),
-        "finish": time.strftime("%H:%M" if same_day else "%a %H:%M", finish),
+        "finish": clock(left),
+        "current_finish": clock(current_left) if current_left is not None else None,
         "basis": (f"Estimate based on {measured} song{'s' if measured != 1 else ''} processed on this machine"
-                  if measured else "Rough estimate until the first song finishes on this machine"),
+                  if measured else "Rough estimate: it gets more accurate once the first song finishes on this machine"),
     }
 
 
@@ -501,7 +505,8 @@ TEMPLATES = {
  {% elif s.paused %}<p><span class="st excluded">Paused</span> Processing is paused.
   <form class="inline" method="post" action="{{ url_for('resume') }}"><button class="sm">Resume</button></form></p>
  {% else %}<p><span class="st done">Idle</span> Waiting for new songs.</p>{% endif %}
- {% if eta %}<p><b>{{ eta.songs }} song{{ 's' if eta.songs != 1 }} to go: about {{ eta.left }}</b>, finishing around <b>{{ eta.finish }}</b>{% if s.paused %} once resumed{% endif %}
+ {% if eta %}<p><b>{{ eta.songs }} song{{ 's' if eta.songs != 1 }} to go: about {{ eta.left }}</b>{% if s.paused and not cur.song %} once resumed{% endif %}
+  <br>Approximate completion times: {% if eta.current_finish %}Current song – <b>{{ eta.current_finish }}</b>, {% endif %}All songs – <b>{{ eta.finish }}</b>
   <br><small>{{ eta.basis }}. Songs with a skip tag aren't counted.</small></p>{% endif %}
  <div class="stats">
   {% for k in ['done','pending','skipped','failed','excluded'] %}<div><b>{{ counts[k] }}</b><a href="{{ url_for('songs', status=k) }}" style="color:inherit">{{ k }}</a></div>{% endfor %}
