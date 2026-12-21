@@ -19,6 +19,7 @@ RUN useradd -u 1000 -m backupsinger \
  && chown 1000:1000 /work /state /cache
 
 COPY backup_singer.py /app/backup_singer.py
+COPY static /app/static
 
 USER 1000
 ENV PYTHONUNBUFFERED=1 \

@@ -1,3 +1,5 @@
+<img src="static/favicon.svg" width="72" alt="" align="right">
+
 # Backup Singer
 
 **A guide-vocal sidecar for [PiKaraoke](https://github.com/vicwomg/pikaraoke).**

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Backup Singer: flat speaker icon in PiKaraoke's palette; faded outer wave = turned down -->
+  <defs><clipPath id="c"><circle cx="32" cy="32" r="32"/></clipPath></defs>
+  <circle cx="32" cy="32" r="32" fill="#F5CF87"/>
+  <g clip-path="url(#c)">
+    <polygon points="13,38 23,38 33,47 33,18 64,49 64,64 40,64" fill="#DEBC7B"/>
+  </g>
+  <rect x="13" y="25" width="10" height="14" rx="2" fill="#4F5D73"/>
+  <polygon points="21,25 33,15 33,49 21,39" fill="#4F5D73" stroke="#4F5D73" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M39 25.5 a9 9 0 0 1 0 13" fill="none" stroke="#E0995E" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M44.5 19.5 a17 17 0 0 1 0 25" fill="none" stroke="#4F5D73" stroke-opacity="0.35" stroke-width="4.5" stroke-linecap="round"/>
+</svg>

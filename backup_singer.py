@@ -513,6 +513,10 @@ TEMPLATES = {
     "base.html": """<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+<link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='favicon-32.png') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+<meta name="theme-color" content="#335b80">
 <title>Backup Singer{% if title %} · {{ title }}{% endif %}</title>
 <style>
  :root{--bg:#1f2424;--card:#323b3d;--bar:#335b80;--fg:#eef;--mute:#9aa;--acc:#1abc9c;--warn:#f0a020;--bad:#e05050}
