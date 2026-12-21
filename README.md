@@ -75,6 +75,15 @@ The environment values in compose are the **defaults**. Once you save settings i
 | `ADMIN_PW` | from `.env` | Portal login, also used to trigger PiKaraoke's library sync. |
 | `PIKARAOKE_URL` | `http://pikaraoke:5555` | How Backup Singer reaches PiKaraoke on the compose network. |
 
+## Serving the portal over HTTPS
+
+Backup Singer is meant for use **inside your home network**. The portal itself speaks plain HTTP on port 5556, which is fine on a trusted LAN. If you'd like a proper hostname and HTTPS, even on the LAN, put it behind a reverse proxy such as [Nginx Proxy Manager](https://nginxproxymanager.com/) (NPM), Caddy or Traefik:
+
+- **NPM example:** add a proxy host such as `backup-singer.example.com`, with scheme `http`, forward host `<docker host IP>`, port `5556`. Choose your SSL certificate and turn on **Force SSL**. Give the hostname a local DNS record that points to the proxy.
+- No WebSocket support is needed. The portal is plain HTTP forms.
+- Do the same for PiKaraoke itself. PiKaraoke **does** need WebSocket support turned on in the proxy.
+- If the proxy is also reachable from outside, restrict the portal host to your LAN, for example with an NPM access list. It's an admin tool, not something for guests.
+
 ## Security notes
 
 - The portal has a login, but it's meant for your **LAN or a reverse proxy**. Don't expose port 5556 directly to the internet.
