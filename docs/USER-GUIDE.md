@@ -112,7 +112,9 @@ The latest log lines: `START`, `DONE`, `SKIP`, `FAILED`, previews and rescans.
 
 Each original song has one row, newest first. Use the search box or the status filters to find songs.
 
-- **Pages:** the list shows **20 songs per page** by default. Use the page numbers and **Prev / Next** at the bottom, and choose **Songs per page** (10, 20, 50, 100 or All). Your choice is remembered.
+- **Sorting:** click the **Song** or **Status** column heading to sort by it, and click again to reverse (▲ / ▼). Sorting by status puts PROCESSING first, then QUEUED, PENDING, FAILED, DONE, SKIPPED and EXCLUDED, with songs A–Z within each group. **newest first** next to the Song heading goes back to the default order.
+- **Pages:** the list shows **20 songs per page** by default. Choose **Songs per page** (10, 20, 50, 100 or All) on the heading row, and use the page numbers and **Prev / Next** at the bottom.
+- Your sort order and page size are remembered, and they're kept when you filter or search.
 - **Live updates:** the list updates itself every 10 seconds without reloading the page, so your page and scroll position stay put. It pauses while the Tune pop-up is open or a preview is playing. The player bar keeps playing through updates.
 
 **Status labels:**

@@ -759,7 +759,8 @@ TEMPLATES = {
  .pager{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.8rem 0 .2rem}
  .pager a,.pager span.cur{color:var(--fg);padding:.2rem .55rem;border-radius:4px;background:#1b2020;text-decoration:none}
  .pager span.cur{background:var(--acc);color:#012;font-weight:700} .pager .gap{color:var(--mute)}
- .pager select{width:auto;padding:.25rem .4rem}
+ .pager select,.perpage select{width:auto;padding:.25rem .4rem}
+ a.sorth{color:var(--fg);text-decoration:none} a.sorth:hover{text-decoration:underline} a.sorth.on{color:var(--acc)}
  .player{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;
    background:var(--bar);padding:.55rem 1rem;box-shadow:0 -2px 8px rgba(0,0,0,.4)}
  .player[hidden]{display:none} .player audio{height:34px;flex:1;min-width:220px;max-width:520px}
@@ -878,8 +879,14 @@ setInterval(async () => {
 {% endblock %}""",
 
     "songs_list.html": """<p class="filters">{% for k in ['all','processing','queued','pending','done','skipped','failed','excluded'] %}{% if k == 'all' or counts[k] or status == k %}
-  <a href="{{ url_for('songs', status=k, q=q, per_page=per_page) }}" class="{{ 'on' if status==k }}">{{ k }} ({{ counts[k] }})</a>{% endif %}{% endfor %}</p>
- <table><thead><tr><th>Song</th><th>Status</th><th></th></tr></thead><tbody>
+  <a href="{{ link(status=k, page=1) }}" class="{{ 'on' if status==k }}">{{ k }} ({{ counts[k] }})</a>{% endif %}{% endfor %}</p>
+ {% macro sorthead(key, label) %}{% set on = sort == key %}<a class="sorth{{ ' on' if on }}" title="Sort by {{ label|lower }}"
+  href="{{ link(sort=key, dir=('desc' if on and dir == 'asc' else 'asc'), page=1) }}">{{ label }}{% if on %} {{ '▲' if dir == 'asc' else '▼' }}{% endif %}</a>{% endmacro %}
+ <table><thead><tr>
+  <th>{{ sorthead('title', 'Song') }}{% if sort != 'added' %} <a class="mute" style="font-weight:400;font-size:.85rem;margin-left:.5rem" href="{{ link(sort='added', dir='desc', page=1) }}">newest first</a>{% endif %}</th>
+  <th>{{ sorthead('status', 'Status') }}</th>
+  <th style="text-align:right;font-weight:400">{% include "perpage.html" %}</th>
+ </tr></thead><tbody>
  {% for r in rows %}<tr data-name="{{ r.name }}" data-status="{{ r.status }}">
   <td>{{ r.title }}
    {% if r.custom %}<span class="badge" title="This song has its own settings">custom: {{ '%g' % r.eff.target_db }} dB{% if r.eff.model == 'all' %} · all vocals{% endif %}</span>{% endif %}
@@ -935,24 +942,24 @@ setInterval(async () => {
     "pager.html": """<div class="pager">
  <span class="mute">{{ shown_from }}–{{ shown_to }} of {{ total }}</span>
  {% if pages > 1 %}
-  {% if pg > 1 %}<a href="{{ url_for('songs', status=status, q=q, per_page=per_page, page=pg-1) }}">‹ Prev</a>{% endif %}
-  {% for n in page_links %}{% if n %}{% if n == pg %}<span class="cur">{{ n }}</span>{% else %}<a href="{{ url_for('songs', status=status, q=q, per_page=per_page, page=n) }}">{{ n }}</a>{% endif %}{% else %}<span class="gap">…</span>{% endif %}{% endfor %}
-  {% if pg < pages %}<a href="{{ url_for('songs', status=status, q=q, per_page=per_page, page=pg+1) }}">Next ›</a>{% endif %}
+  {% if pg > 1 %}<a href="{{ link(page=pg-1) }}">‹ Prev</a>{% endif %}
+  {% for n in page_links %}{% if n %}{% if n == pg %}<span class="cur">{{ n }}</span>{% else %}<a href="{{ link(page=n) }}">{{ n }}</a>{% endif %}{% else %}<span class="gap">…</span>{% endif %}{% endfor %}
+  {% if pg < pages %}<a href="{{ link(page=pg+1) }}">Next ›</a>{% endif %}
  {% endif %}
- <span class="sp" style="flex:1"></span>
- <label class="mute" style="margin:0;font-weight:400">Songs per page
-  <select onchange="location.href='{{ url_for('songs', status=status, q=q) }}' + (('{{ url_for('songs', status=status, q=q) }}'.includes('?')) ? '&' : '?') + 'per_page=' + this.value">
-   {% for n in [10, 20, 50, 100, 0] %}<option value="{{ n }}" {{ 'selected' if per_page == n }}>{{ n if n else 'All' }}</option>{% endfor %}
-  </select></label>
 </div>
 """,
+
+    "perpage.html": """<label class="mute perpage" style="margin:0;font-weight:400;display:inline">Songs per page
+  <select onchange="location.href = this.value">
+   {% for n in [10, 20, 50, 100, 0] %}<option value="{{ link(per_page=n, page=1) }}" {{ 'selected' if per_page == n }}>{{ n if n else 'All' }}</option>{% endfor %}
+  </select></label>""",
 
     "songs.html": """{% extends "base.html" %}{% block body %}
 <h1>Songs</h1>
 <div class="card">
- <form method="get" class="row"><input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="per_page" value="{{ per_page }}">
+ <form method="get" class="row"><input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="per_page" value="{{ per_page }}"><input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">
   <input type="search" name="q" value="{{ q }}" placeholder="Search titles…"><button class="alt">Search</button>
-  {% if q %}<a class="btn alt" href="{{ url_for('songs', status=status, per_page=per_page) }}" style="background:#556;color:#fff">Clear</a>{% endif %}</form>
+  {% if q %}<a class="btn alt" href="{{ link(q='', page=1) }}" style="background:#556;color:#fff">Clear</a>{% endif %}</form>
  <p id="player-note" class="flash" hidden style="margin-top:.8rem"></p>
  <div id="song-list">{% include "songs_list.html" %}</div>
 </div>
@@ -1406,10 +1413,23 @@ def songs_context():
         per_page = 20
     per_page = per_page if per_page in (0, 10, 20, 50, 100) else 20
     session["per_page"] = per_page  # remembered between visits
-    rows = song_rows()
+    sort = request.args.get("sort", session.get("sort", "added"))
+    sort = sort if sort in ("added", "title", "status") else "added"
+    direction = request.args.get("dir", session.get("dir", "desc" if sort == "added" else "asc"))
+    direction = direction if direction in ("asc", "desc") else "asc"
+    session["sort"], session["dir"] = sort, direction  # remembered between visits
+    rows = song_rows()  # newest first
     counts = counts_of(rows)
     if status != "all":
         rows = [r for r in rows if r["status"] == status]
+    order = {"processing": 0, "queued": 1, "pending": 2, "failed": 3, "done": 4, "skipped": 5, "excluded": 6}
+    if sort == "title":
+        rows.sort(key=lambda r: r["title"].casefold(), reverse=direction == "desc")
+    elif sort == "status":
+        rows.sort(key=lambda r: r["title"].casefold())
+        rows.sort(key=lambda r: order.get(r["status"], 9), reverse=direction == "desc")
+    elif direction == "asc":
+        rows.reverse()  # oldest first
     if q:
         rows = [r for r in rows if q.lower() in r["title"].lower()]
     total = len(rows)
@@ -1430,8 +1450,15 @@ def songs_context():
             page_links.append(None)
         page_links.append(n)
         last = n
+    params = {"status": status, "q": q, "per_page": per_page, "sort": sort, "dir": direction, "page": pg}
+
+    def link(**changes):
+        merged = {**params, **changes}
+        return url_for("songs", **{k: v for k, v in merged.items() if v not in ("", None)})
+
     return dict(rows=rows, counts=counts, status=status, q=q, per_page=per_page, pg=pg, pages=pages,
-                total=total, shown_from=shown_from, shown_to=shown_to, page_links=page_links)
+                total=total, shown_from=shown_from, shown_to=shown_to, page_links=page_links,
+                sort=sort, dir=direction, link=link)
 
 
 @app.get("/songs")
