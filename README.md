@@ -34,7 +34,8 @@ A small web page, protected by PiKaraoke's admin password, where you can:
   - **Preview** about 45 seconds (from a third of the way in) and compare original and guide in the browser, in a few minutes rather than the 20 to 30 a full song takes
   - **Process the full song**
 
-  On-demand jobs run after the current song, ahead of the backlog, even while the backlog is paused. They ignore skip tags. The settings are remembered for that song (shown with a *custom* badge) and used by Reprocess and Reprocess all. The old guide copy stays playable until the new one is ready.
+  On-demand jobs run after the current song, ahead of the backlog, even while the backlog is paused. They ignore skip tags. A **preview saves nothing**: keep it with *Process full song with these settings*, or throw it away with **Discard preview**. A **full** tune saves its settings for that song (shown with a *custom* badge), and Reprocess and Reprocess all use them. **Cancel tune** drops a queued tune or stops a running one. The old guide copy stays playable until the new one is ready.
+- **Quick re-tunes.** After a song's first full run, its separated vocal track is stored (FLAC, about 20 MB per song, in `data/cache/stems`). Re-tunes and previews with the same model then only remix, which takes about a minute rather than 20 to 30. **Clear stored vocal tracks** on the dashboard frees the space.
 - use the other per-song buttons: **Reprocess**, **Force** (process despite a skip tag) and **Remove copy**
 - use the bulk actions: rescan PiKaraoke, retry failed, re-check skipped, remove orphaned copies and reprocess all
 - read the recent activity log
@@ -45,7 +46,7 @@ A small web page, protected by PiKaraoke's admin password, where you can:
 - Docker with Compose v2
 - CPU only, no GPU needed. It's **slow**: measured on a 4-core VM with 3 cores given to Backup Singer, *lead only* takes about **7 to 8 times the song's length**, so 20 to 30 minutes for a 3 to 4 minute song. *All vocals* (Demucs) is several times faster. Each song is only processed once, so let a backlog run overnight. The portal shows an estimated finish time, learned from your own machine.
 - **6 GB of RAM** available to the container (the lead model peaks at around 3 to 4 GB)
-- About 4 GB of disk for the image, plus the model download (about 870 MB for lead only, about 80 MB for Demucs)
+- About 4 GB of disk for the image, plus the model download (about 870 MB for lead only, about 80 MB for Demucs), plus about 20 MB per song for stored vocal tracks
 
 ## Quick start
 
@@ -87,6 +88,7 @@ The environment values in compose are the **defaults**. Once you save settings i
 | `AUTO_SYNC` | `true` | Asks PiKaraoke to rescan after new copies are made. |
 | `ROFORMER_OVERLAP` | `2` | 2 is the fastest. 4 is the model's own setting: slightly cleaner, about 1.7 times slower. |
 | `PREVIEW_SECONDS` | `45` | Length of a Tune preview. |
+| `STEMS_DIR` | `/cache/stems` | Where stored vocal tracks are kept (inside the `data/cache` mount). |
 | `ADMIN_PW` | from `.env` | Portal login, also used to trigger PiKaraoke's library sync. |
 | `PIKARAOKE_URL` | `http://pikaraoke:5555` | How Backup Singer reaches PiKaraoke on the compose network. |
 
