@@ -60,4 +60,88 @@ cd ~/docker/stacks && git clone https://github.com/ZuluPilgrim/backup-singer.git
    cd ~/docker/stacks && git clone git@github-backup-singer:<owner>/backup-singer.git
    ```
 
+**Notes from the test install:**
+
+- `ssh-keygen` prints a fingerprint and a randomart picture. That's safe to share. The private key stays in `~/.ssh/backup-singer_deploy`.
+- Paste the **entire** line from the `.pub` file into GitHub, from `ssh-ed25519` to the end. Title: the server's name, such as `my-docker-host`.
+- Watch for the path and command running together, as in `~/docker/stacks/backup-singercat …`. Run each command on its own line.
+- The success message from `ssh -T` reads like an error ("does not provide shell access"), but it means the key works. If GitHub's host key is already in `known_hosts`, there's no `yes` prompt.
+
+## Step 3: Create your local config and data folders
+
+```bash
+cd ~/docker/stacks/backup-singer
+mkdir -p data/state data/cache        # create these yourself, so Docker doesn't make them as root
+cp compose.example.yaml compose.yaml  # git-ignored, yours to edit
+cp .env.example .env                  # git-ignored, holds the password
+chmod 600 .env
+ls -ln                                # everything should be owned by uid 1000
+```
+
+`.env` doesn't show in a plain `ls` because it's a dot-file. Use `ls -la` to see it.
+
+> **Why uid 1000?** The PiKaraoke image and Backup Singer both run as uid 1000. If Docker creates a bind-mounted folder itself, it's owned by root, and the container fails with permission errors (PiKaraoke reports `sqlite3.OperationalError: unable to open database file`). On most single-user Linux installs, your own user is uid 1000. Check with `id -u`.
+
+## Step 4: Fill in `.env`
+
+Read the two values straight from the running PiKaraoke container.
+
+**Network name:**
+
+```bash
+sudo docker inspect pikaraoke --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}'
+```
+
+**Songs folder on the host:**
+
+```bash
+sudo docker inspect pikaraoke --format '{{range .Mounts}}{{if eq .Destination "/app/pikaraoke-songs"}}{{.Source}}{{end}}{{end}}'
+```
+
+Put them in `.env` as `PIKARAOKE_NETWORK` and `PIKARAOKE_SONGS`, set `TZ`, and set `PIKARAOKE_ADMIN_PW` to PiKaraoke's admin password.
+
+If PiKaraoke's password is in its own stack's `.env`, you can copy it across without it ever showing on screen:
+
+```bash
+sed -i "s#^PIKARAOKE_ADMIN_PW=.*#$(grep '^PIKARAOKE_ADMIN_PW=' ../pikaraoke/.env | sed 's/[#&\\]/\\&/g')#" .env
+grep -v '^#' .env | grep . | sed 's/\(PW=\).*/\1***/'      # check, with the password masked
+```
+
+**Notes from the test install:** the network was `pikaraoke_default`, which is the default, and the songs folder was `/home/<user>/docker/stacks/pikaraoke/songs`.
+
+### Check before building
+
+```bash
+# Password matches PiKaraoke's (prints no secrets), and the compose file is valid
+[ "$(grep '^PIKARAOKE_ADMIN_PW=' .env)" = "$(grep '^PIKARAOKE_ADMIN_PW=' ../pikaraoke/.env)" ] && echo "password: matches PiKaraoke"
+sudo docker compose config --quiet && echo "compose: OK"
+```
+
+> **`PIKARAOKE_URL` is not PiKaraoke's public URL.** Leave it as `http://pikaraoke:5555`. That's the container-to-container address on the shared Docker network (service name and internal port). Your public `https://pikaraoke.example.com`, set with PiKaraoke's `-u`, is for browsers and the QR code. The internal address doesn't depend on your reverse proxy, DNS or certificates, and keeps the admin password off the proxy.
+
+## Step 5: Build the image
+
+```bash
+sudo docker compose build
+```
+
+This takes 5 to 15 minutes the first time, and about 13 minutes on the test host. It downloads PyTorch (the CPU build) and the audio libraries, and compiles one small package (`diffq`). The finished image is a few GB.
+
+## Step 6: Start it
+
+```bash
+sudo docker compose up -d && sleep 10 && sudo docker compose logs --tail 20
+```
+
+Expect `Backup Singer started: …`, `Portal listening on port 8080`, and then `START <song>` if there's already a backlog. The first song downloads the model, about 870 MB for *lead only*, so the first progress line you'll see is a download counter.
+
+## Step 7: Log in to the portal
+
+Open `http://<docker host IP>:5556` and log in with the PiKaraoke admin password.
+
+- **Status** shows what's being processed, the counts and an **estimated finish time**. The estimate starts as a rough guess and then learns from the songs actually processed on your machine. The card refreshes itself every 15 seconds.
+- Press **Rescan PiKaraoke library**. A green bar saying *PiKaraoke library sync: started* confirms that Backup Singer can reach PiKaraoke and that the password is right.
+
+**Notes from the test install:** the existing library had 37 songs, which is roughly 5 to 7 hours of processing for *lead only* on a 4-core VM. To choose which songs go first, tick **Pause processing**, save, then use **Reprocess** on the songs you want from the **Songs** page.
+
 <!-- notes from the real install go below each step -->

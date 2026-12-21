@@ -172,6 +172,84 @@ def orphan_guides():
     return [g for g in media_files() if is_guide(g) and g.stem.replace(SUFFIX, "") not in titles]
 
 
+# ── Time estimates ────────────────────────────────────────────────────────────
+DEFAULT_RATE = {"lead": 2.5, "all": 1.0}  # processing seconds per second of song, until we've measured this host
+_durations = {}
+
+
+def duration_of(path):
+    """Song length in seconds (cached per file and mtime)."""
+    try:
+        mt = path.stat().st_mtime
+    except FileNotFoundError:
+        return 0.0
+    hit = _durations.get(path.name)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        d = float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                       "-of", "default=nw=1:nk=1", str(path)]).stdout.strip())
+    except Exception:
+        d = 0.0
+    _durations[path.name] = (mt, d)
+    return d
+
+
+def processing_rate(model):
+    """(seconds of processing per second of song, number of songs measured) for this host and model."""
+    with lock:
+        entries = [e for e in state.values()
+                   if e.get("model") == model and e.get("duration") and e.get("seconds")
+                   and e.get("status") in ("done", "skipped")]
+    entries = sorted(entries, key=lambda e: e.get("at", ""))[-15:]  # recent songs reflect the current setup best
+    secs = sum(e["seconds"] for e in entries)
+    dur = sum(e["duration"] for e in entries)
+    return (secs / dur, len(entries)) if dur > 0 else (DEFAULT_RATE.get(model, 2.5), 0)
+
+
+def fmt_span(seconds):
+    m = int(round(seconds / 60))
+    if m < 1:
+        return "under a minute"
+    h, m = divmod(m, 60)
+    return f"{h} h {m} min" if h else f"{m} min"
+
+
+def estimate(rows):
+    """Time left for all pending songs, or None if nothing is pending."""
+    cfg = get_settings()
+    rate, measured = processing_rate(cfg["model"])
+    rx = skip_regex(cfg["skip_tags"])
+    with lock:
+        cur = dict(current)
+        st = dict(state)
+    left, count = 0.0, 0
+    for r in rows:
+        if r["status"] != "pending":
+            continue
+        path = SONGS / r["name"]
+        if r["name"] == cur["song"]:
+            elapsed = time.time() - (cur["since"] or time.time())
+            left += max(duration_of(path) * rate + 20 - elapsed, 30)
+            count += 1
+            continue
+        if rx and rx.search(r["title"]) and not st.get(r["name"], {}).get("force"):
+            continue  # will be skipped by tag in a moment
+        left += duration_of(path) * rate + 20  # + ffmpeg/model overhead per song
+        count += 1
+    if not count:
+        return None
+    finish = time.localtime(time.time() + left)
+    same_day = time.strftime("%Y%m%d", finish) == time.strftime("%Y%m%d")
+    return {
+        "songs": count,
+        "left": fmt_span(left),
+        "finish": time.strftime("%H:%M" if same_day else "%a %H:%M", finish),
+        "basis": (f"based on {measured} song{'s' if measured != 1 else ''} processed on this machine"
+                  if measured else "a rough guess until the first song finishes"),
+    }
+
+
 # ── Processing ────────────────────────────────────────────────────────────────
 def run(cmd):
     return subprocess.run(cmd, check=True, capture_output=True, text=True)
@@ -319,6 +397,7 @@ def worker():
                 continue
 
             log(f"START {key}")
+            dur = duration_of(f)
             with lock:
                 current.update(song=key, since=time.time())
             t0 = time.time()
@@ -334,7 +413,8 @@ def worker():
                 current.update(song=None, since=None)
                 still_wanted = key in state and state[key].get("status") == "queued" or key not in state
             if still_wanted:
-                set_state(key, status=status, reason=reason, seconds=secs, at=time.strftime("%Y-%m-%d %H:%M"))
+                set_state(key, status=status, reason=reason, seconds=secs, at=time.strftime("%Y-%m-%d %H:%M"),
+                          duration=round(dur, 1), model=cfg["model"])
             log(f"{status.upper()} {key}: {reason} ({secs} s)")
             made_any = made_any or status == "done"
 
@@ -347,6 +427,18 @@ def worker():
 
 # ── Web portal ────────────────────────────────────────────────────────────────
 TEMPLATES = {
+    "status.html": """ <h2>Status</h2>
+ <p>{% if s.paused %}<span class="st excluded">Paused</span> Processing is paused.
+ {% elif cur.song %}<span class="st working">Working</span> {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
+ {% else %}<span class="st done">Idle</span> Waiting for new songs.{% endif %}</p>
+ {% if eta %}<p><b>{{ eta.songs }} song{{ 's' if eta.songs != 1 }} to go: about {{ eta.left }}</b>, finishing around <b>{{ eta.finish }}</b>{% if s.paused %} once resumed{% endif %}
+  <br><small>Estimate {{ eta.basis }}. Songs with a skip tag aren't counted.</small></p>{% endif %}
+ <div class="stats">
+  {% for k in ['done','pending','skipped','failed','excluded'] %}<div><b>{{ counts[k] }}</b><a href="{{ url_for('songs', status=k) }}" style="color:inherit">{{ k }}</a></div>{% endfor %}
+  <div><b>{{ orphans }}</b>orphaned copies</div>
+ </div>
+""",
+
     "base.html": """<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -359,6 +451,7 @@ TEMPLATES = {
  main{max-width:1000px;margin:1rem auto;padding:0 .8rem}
  .card{background:var(--card);border-radius:8px;padding:1rem 1.2rem;margin-bottom:1rem}
  h1{font-size:1.5rem;margin:.2rem 0 1rem} h2{font-size:1.15rem;margin:.2rem 0 .8rem}
+ select{max-width:100% !important}
  label{display:block;margin:.6rem 0 .2rem;font-weight:600} small,.mute{color:var(--mute)}
  select,input[type=number],input[type=text],input[type=password],input[type=search]{background:#1b2020;color:var(--fg);border:1px solid #556;border-radius:5px;padding:.45rem .6rem;width:100%;max-width:420px}
  button,.btn{background:var(--acc);color:#012;border:0;border-radius:5px;padding:.45rem .9rem;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block}
@@ -396,15 +489,8 @@ TEMPLATES = {
 
     "dashboard.html": """{% extends "base.html" %}{% block body %}
 <h1>Backup Singer</h1>
-<div class="card">
- <h2>Status</h2>
- <p>{% if s.paused %}<span class="st excluded">Paused</span> Processing is paused.
- {% elif cur.song %}<span class="st working">Working</span> {{ cur.song }} <span class="mute">({{ cur.mins }} min so far)</span>
- {% else %}<span class="st done">Idle</span> Waiting for new songs.{% endif %}</p>
- <div class="stats">
-  {% for k in ['done','pending','skipped','failed','excluded'] %}<div><b>{{ counts[k] }}</b><a href="{{ url_for('songs', status=k) }}" style="color:inherit">{{ k }}</a></div>{% endfor %}
-  <div><b>{{ orphans }}</b>orphaned copies</div>
- </div>
+<div class="card" id="status-card">
+ {% include "status.html" %}
 </div>
 
 <div class="card">
@@ -424,7 +510,7 @@ TEMPLATES = {
   </div>
   <label for="model">Which vocals to turn down</label>
   <select id="model" name="model">{% for key, m in models.items() %}<option value="{{ key }}" {{ 'selected' if s.model == key }}>{{ m.label }}</option>{% endfor %}</select>
-  <small>Lead only takes roughly 2 to 3 times the song's length on a small mini PC. All vocals takes about 1 times.</small>
+  <small style="display:block">Lead only takes roughly 2 to 3 times the song's length on a small mini PC. All vocals takes about 1 times.</small>
   <label for="tags">Skip tags (comma-separated)</label>
   <input id="tags" type="text" name="skip_tags" value="{{ s.skip_tags }}" style="max-width:100%">
   <small>A title containing any of these (whole word, any case) is left alone. Brackets count, so "(Normal)" won't match "The New Normal".</small>
@@ -448,7 +534,20 @@ TEMPLATES = {
  <p class="mute">"Re-check skipped" is useful after you change the skip tags or the minimum cut.</p>
 </div>
 
-<div class="card"><h2>Recent activity</h2><pre>{{ log or 'Nothing yet.' }}</pre></div>
+<div class="card"><h2>Recent activity</h2><pre id="log">{{ log or 'Nothing yet.' }}</pre></div>
+<script>
+// Refresh the status and activity every 15 s, without touching the settings form.
+setInterval(async () => {
+  if (document.hidden) return;
+  try {
+    const r = await fetch("{{ url_for('live') }}", {headers: {"Accept": "application/json"}});
+    if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return;
+    const d = await r.json();
+    document.getElementById("status-card").innerHTML = d.status;
+    document.getElementById("log").textContent = d.log || "Nothing yet.";
+  } catch (e) {}
+}, 15000);
+</script>
 {% endblock %}""",
 
     "songs.html": """{% extends "base.html" %}{% block body %}
@@ -568,15 +667,29 @@ def logout():
     return redirect(url_for("login"))
 
 
-@app.get("/")
-@login_required
-def dashboard():
+def status_context():
     rows = song_rows()
     with lock:
         cur = {"song": current["song"],
                "mins": round((time.time() - current["since"]) / 60, 1) if current["since"] else 0}
-    return render_template("dashboard.html", page="dash", s=get_settings(), models=MODELS, cur=cur, counts=counts_of(rows),
-                           orphans=len(orphan_guides()), log="\n".join(list(LOG)[:40]))
+    return {"s": get_settings(), "cur": cur, "counts": counts_of(rows), "orphans": len(orphan_guides()),
+            "eta": estimate(rows)}
+
+
+def recent_log(n=40):
+    return "\n".join(list(LOG)[:n])
+
+
+@app.get("/")
+@login_required
+def dashboard():
+    return render_template("dashboard.html", page="dash", models=MODELS, log=recent_log(), **status_context())
+
+
+@app.get("/live")
+@login_required
+def live():
+    return {"status": render_template("status.html", **status_context()), "log": recent_log()}
 
 
 @app.post("/settings")
