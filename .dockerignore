@@ -1,6 +1,8 @@
 .git
 .env
 backup-singer-data
+data
+docs
 state
 cache
 *.md

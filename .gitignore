@@ -1,6 +1,8 @@
 # Secrets and runtime data: never commit these
 .env
 backup-singer-data/
+data/
+compose.yaml
 state/
 cache/
 *.part

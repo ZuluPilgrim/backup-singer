@@ -1,33 +1,35 @@
-# Backup Singer: add this service to the compose file of your PiKaraoke stack.
+# Backup Singer: standalone stack.
 #
-# Assumes:
-#   - PiKaraoke's service is called "pikaraoke" and mounts ./songs
-#   - this repo is cloned into the same folder as ./backup-singer
-#   - PIKARAOKE_ADMIN_PW is set in that folder's .env (see .env.example)
+#   1. Clone this repo into its own stack folder, for example ~/docker/stacks/backup-singer
+#   2. cp compose.example.yaml compose.yaml    (compose.yaml is git-ignored, so it's yours to edit)
+#   3. cp .env.example .env                    and fill in the values
+#   4. docker compose up -d --build
 #
-# Full example of the whole stack: see compose.full-example.yaml
+# It joins PiKaraoke's Docker network (to trigger library rescans) and mounts
+# PiKaraoke's songs folder. Both are set in .env.
 
 services:
   backup-singer:
-    build: ./backup-singer          # this repo, cloned into the PiKaraoke stack folder
+    build: .                  # this repo
     container_name: backup-singer
     restart: unless-stopped
     ports:
       - "5556:8080"           # web portal → NPM proxy host, e.g. backup-singer.example.com
     environment:
-      - TZ=Pacific/Auckland
+      - TZ=${TZ:-UTC}
 
       # ── Portal login and PiKaraoke link ────────────────────────────────────
-      # Same admin password as PiKaraoke (from .env). The portal also uses it to
+      # Same admin password as PiKaraoke (set in .env). The portal also uses it to
       # log in to PiKaraoke and trigger a library rescan, so no restarts needed.
       - ADMIN_PW=${PIKARAOKE_ADMIN_PW}
-      - PIKARAOKE_URL=http://pikaraoke:5555
+      # PiKaraoke's address on the shared Docker network: its service name and port.
+      - PIKARAOKE_URL=${PIKARAOKE_URL:-http://pikaraoke:5555}
       # Tell PiKaraoke to rescan automatically after new guide copies are made.
       - AUTO_SYNC=true
 
       # ── Starting values for the settings below ─────────────────────────────
       # These are the DEFAULTS. Once you save settings in the portal, the
-      # portal's values win (stored in backup-singer-data/state/settings.json).
+      # portal's values win (stored in data/state/settings.json).
       # "Reset to compose defaults" in the portal goes back to these.
 
       # ── VOCAL_MODEL: which vocals get turned down ──────────────────────────
@@ -80,13 +82,20 @@ services:
       # CPU threads for the separation. Keep this equal to "cpus" below.
       - OMP_NUM_THREADS=3
     volumes:
-      - ./songs:/songs
-      - ./backup-singer-data/state:/state
-      - ./backup-singer-data/cache:/cache
+      - ${PIKARAOKE_SONGS:?set PIKARAOKE_SONGS in .env}:/songs   # PiKaraoke's songs folder on the host
+      - ./data/state:/state
+      - ./data/cache:/cache
     cpus: "3"                 # leave the host some headroom
     mem_limit: 6g             # the lead model peaks around 3 to 4 GB; the VM needs this much free
+    networks:
+      - pikaraoke
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  pikaraoke:
+    external: true
+    name: ${PIKARAOKE_NETWORK:-pikaraoke_default}   # find it with: docker network ls

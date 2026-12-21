@@ -40,28 +40,33 @@ A small web page, protected by PiKaraoke's admin password, where you can:
 
 ## Quick start
 
-From your PiKaraoke stack folder (the one with PiKaraoke's `compose.yaml` and `songs/`):
+Backup Singer runs as its **own Compose stack**, next to PiKaraoke's. PiKaraoke's compose file doesn't change.
 
 ```bash
+cd ~/docker/stacks                     # wherever you keep your stacks
 git clone https://github.com/ZuluPilgrim/backup-singer.git
-mkdir -p backup-singer-data/state backup-singer-data/cache   # create these yourself so they're not owned by root
+cd backup-singer
+mkdir -p data/state data/cache         # create these yourself so they're not owned by root
+cp compose.example.yaml compose.yaml   # yours to edit; git-ignored
+cp .env.example .env                   # fill in; git-ignored
 ```
 
-1. Add the `backup-singer` service from [`compose.example.yaml`](compose.example.yaml) to your stack's `compose.yaml`. There's a full example in [`compose.full-example.yaml`](compose.full-example.yaml).
-2. Make sure your `.env` has `PIKARAOKE_ADMIN_PW=...` (see [`.env.example`](.env.example)) and that PiKaraoke uses it (`--admin-password ${PIKARAOKE_ADMIN_PW}`).
-3. Build and start it:
+1. In `.env`, set:
+   - `PIKARAOKE_ADMIN_PW`: the same password as PiKaraoke's `--admin-password`
+   - `PIKARAOKE_SONGS`: the **absolute** path to PiKaraoke's songs folder
+   - `PIKARAOKE_NETWORK`: PiKaraoke's Docker network (find it with `docker network ls`, usually `<pikaraoke folder>_default`)
+2. Build and start it:
    ```bash
-   docker compose build backup-singer
-   docker compose up -d backup-singer
-   docker compose logs -f backup-singer
+   docker compose up -d --build
+   docker compose logs -f
    ```
-4. Open `http://<host>:5556` and log in with the PiKaraoke admin password. Press **Rescan PiKaraoke library**. It should report *sync started*.
+3. Open `http://<host>:5556` and log in with the PiKaraoke admin password. Press **Rescan PiKaraoke library**. It should report *sync started*.
 
-Both containers run as **uid 1000**, the same as the PiKaraoke image, so they can both write to the songs folder.
+Both containers run as **uid 1000**, the same as the PiKaraoke image, so they can both write to the songs folder. For the full walkthrough, including private-repo deploy keys and a reverse proxy, see [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Settings
 
-The environment values in compose are the **defaults**. Once you save settings in the portal, they're stored in `backup-singer-data/state/settings.json` and take priority. **Reset to compose defaults** goes back to the compose values.
+The environment values in compose are the **defaults**. Once you save settings in the portal, they're stored in `data/state/settings.json` and take priority. **Reset to compose defaults** goes back to the compose values.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -90,7 +95,7 @@ Backup Singer is meant for use **inside your home network**. The portal itself s
 - If `ADMIN_PW` is empty, the portal runs with **no login**, and the log warns you about it.
 - The portal can only delete `(Guide Vocal)` copies. It never deletes or changes your original songs.
 - No Docker socket is mounted. Library rescans go through PiKaraoke's own admin endpoint.
-- Session cookies are signed with a random key stored in `backup-singer-data/state/secret.key`. Changing the admin password logs everyone out.
+- Session cookies are signed with a random key stored in `data/state/secret.key`. Changing the admin password logs everyone out.
 
 ## Limitations
 
