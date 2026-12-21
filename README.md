@@ -16,6 +16,8 @@ It runs as its own container and only shares PiKaraoke's songs folder. PiKaraoke
 2. Backup Singer notices the new file and separates out the vocal with an AI source-separation model:
    - **Lead only** (default): a Mel-Band RoFormer *karaoke* model takes out just the lead vocal. Backing vocals and harmonies stay with the music.
    - **All vocals**: Demucs takes out every voice.
+
+   See [the two vocal models](docs/USER-GUIDE.md#the-two-vocal-models) for how they differ and when to use each.
 3. It measures how loud the vocal is compared with the music, and turns it down only as far as needed to sit at your **target** level. Songs with loud vocals get a big cut, songs with quiet vocals a small one or none, so every guide-vocal song ends up sounding about the same.
 4. It saves `Title (Guide Vocal).mp4` next to the original, with the video untouched, and asks PiKaraoke to rescan its library.
 
@@ -23,22 +25,24 @@ Songs whose titles contain a **skip tag** (default `Karaoke`, `Instrumental` and
 
 ## The portal
 
-A small web page, protected by PiKaraoke's admin password, where you can:
+A small web page, protected by PiKaraoke's admin password. The full walkthrough is in the **[user guide](docs/USER-GUIDE.md)**.
 
-- change the target level, cut limits, model and skip tags **live, with no restart**
-- pause and resume processing, **stop the current song** straight away, or **Stop all**, which stops the current song and pauses everything. The stopped song returns to pending.
-- **keep only the guide versions**: delete the originals of songs that have a finished guide copy, with a typed confirmation. Songs without a guide copy are never touched.
-- see an **estimated finish time** for the backlog, learned from your own machine
-- see every song's status (done, pending, skipped, failed or excluded) and why
-- **Tune a single song on demand.** Its **Tune…** button opens a pop-up with target, cut limits and model. You can then:
-  - **Preview** about 45 seconds (from a third of the way in) and compare original and guide in the browser, in a few minutes rather than the 20 to 30 a full song takes
-  - **Process the full song**
+- **Live settings:** target level, cut limits, model and skip tags, applied from the next song with no restart.
+- **Status at a glance:** what's processing, what's queued, and an **estimated finish time** learned from your own machine.
+- **Stop current song**, **Stop all (pause)** and **Resume**.
+- **Tune a single song** with its own settings:
+  - **Preview** a 45-second clip and compare the original and the guide in the browser, or process the full song.
+  - On-demand jobs run ahead of the backlog, even while it's paused, and ignore skip tags.
+  - Previews can be discarded, and a queued or running tune can be cancelled.
+- **Quick re-tunes:** after a song's first full run, its separated vocal track is stored, so later re-tunes and previews take about a minute instead of 20 to 30.
+- **Per-song controls:** Reprocess, Force, Remove copy and Don't process.
+- **Bulk actions:** rescan PiKaraoke, retry failed, re-check skipped, remove orphaned copies, clear stored vocal tracks and reprocess all.
+- **Keep only the guide versions:** delete the originals of songs that have a finished guide copy, with a typed confirmation.
 
-  On-demand jobs run after the current song, ahead of the backlog, even while the backlog is paused. They ignore skip tags. A **preview saves nothing**: keep it with *Process full song with these settings*, or throw it away with **Discard preview**. A **full** tune saves its settings for that song (shown with a *custom* badge), and Reprocess and Reprocess all use them. **Cancel tune** drops a queued tune or stops a running one. The old guide copy stays playable until the new one is ready.
-- **Quick re-tunes.** After a song's first full run, its separated vocal track is stored (FLAC, about 20 MB per song, in `data/cache/stems`). Re-tunes and previews with the same model then only remix, which takes about a minute rather than 20 to 30. **Clear stored vocal tracks** on the dashboard frees the space.
-- use the other per-song buttons: **Reprocess**, **Force** (process despite a skip tag) and **Remove copy**
-- use the bulk actions: rescan PiKaraoke, retry failed, re-check skipped, remove orphaned copies and reprocess all
-- read the recent activity log
+## Documentation
+
+- **[User guide](docs/USER-GUIDE.md):** the portal, the two vocal models, the target level, tuning, quick re-tunes, skip tags and troubleshooting
+- **[Installation guide](docs/INSTALL.md):** step-by-step setup, reverse proxy, updating and uninstalling
 
 ## Requirements
 

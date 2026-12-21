@@ -142,7 +142,7 @@ Open `http://<docker host IP>:5556` and log in with the PiKaraoke admin password
 - **Status** shows what's being processed, the counts and an **estimated finish time**. The estimate starts as a rough guess and then learns from the songs actually processed on your machine. The card refreshes itself every 15 seconds.
 - Press **Rescan PiKaraoke library**. A green bar saying *PiKaraoke library sync: started* confirms that Backup Singer can reach PiKaraoke and that the password is right.
 
-**Notes from the test install:** the existing library had 37 songs. *Lead only* took 1345 to 1820 seconds per song (22 to 30 minutes, about 7 to 8 times the song's length) on a 4-core VM with `cpus: 3`, so a backlog of that size takes the best part of a day. To choose which songs go first, tick **Pause processing**, save, then use **Reprocess** on the songs you want from the **Songs** page.
+**Notes from the test install:** the existing library had 37 songs. *Lead only* took 1345 to 1820 seconds per song (22 to 30 minutes, about 7 to 8 times the song's length) on a 4-core VM with `cpus: 3`, so a backlog of that size takes the best part of a day. To choose which songs go first, use **Tune… → Process full song** on the Songs page. On-demand songs run ahead of the backlog.
 
 ## Step 8 (optional): Put the portal behind a reverse proxy
 
@@ -160,7 +160,7 @@ The portal doesn't need WebSocket support. PiKaraoke itself **does**.
 1. In PiKaraoke, download a normal song with full vocals. A "(Lyrics)" video is ideal.
 2. Watch the portal, or `sudo docker compose logs -f`. Expect `START`, then about 20 to 30 minutes later `DONE … lead vocal turned down X dB`, followed by `PiKaraoke library sync: started`.
 3. In PiKaraoke's **Songs**, search for `Guide Vocal` and play the copy. Compare it with the original.
-4. **Tip:** to hear the effect clearly the first time, set **Target** to 20 (or 30), **Reprocess** one song, then set your normal level back afterwards.
+4. **Tip:** to hear the effect clearly the first time, open **Tune…** on a song and **Preview** it at 20 or 30 dB. You get the original and guide clips side by side in a few minutes, and nothing is saved unless you process the full song.
 
 **Notes from the test install:** the speed was 1345 to 1820 seconds per song for *lead only*. The cuts needed to reach a 10 dB target varied from 2.7 dB to 9.2 dB depending on how loud the original lead was. That's the point of a target rather than a fixed cut. An earlier version only told PiKaraoke to rescan once the *whole* backlog had finished. It now rescans after every song.
 
@@ -201,3 +201,6 @@ cd ~/docker/stacks/backup-singer && sudo docker compose down --rmi local
 
 Guide copies stay in PiKaraoke's songs folder until you delete them, either with *Reprocess all* before uninstalling, or by hand: `rm "<songs folder>/"*"(Guide Vocal).mp4"`. Then delete the `backup-singer` folder.
 
+## Next
+
+See the **[user guide](USER-GUIDE.md)** for everything in the portal: the two vocal models, the target level, tuning single songs, quick re-tunes, skip tags and troubleshooting.

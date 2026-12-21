@@ -913,8 +913,10 @@ setInterval(async () => {
     <button class="sm alt" title="Delete any guide copy and process again">Reprocess</button></form>
    {% if r.status == 'skipped' %}<form class="inline" method="post" action="{{ url_for('song_reprocess') }}"><input type="hidden" name="name" value="{{ r.name }}"><input type="hidden" name="force" value="1">
     <button class="sm alt" title="Process even though it has a skip tag">Force</button></form>{% endif %}
-   {% if r.has_guide or r.status != 'excluded' %}<form class="inline" method="post" action="{{ url_for('song_exclude') }}" onsubmit="return confirm('Remove the guide copy and never make one for this song?')"><input type="hidden" name="name" value="{{ r.name }}">
-    <button class="sm bad" title="Delete the guide copy and don't make it again">Remove copy</button></form>{% endif %}
+   {% if r.has_guide %}<form class="inline" method="post" action="{{ url_for('song_exclude') }}" onsubmit="return confirm('Remove the guide copy and never make one for this song? (Reprocess or Tune brings it back.)')"><input type="hidden" name="name" value="{{ r.name }}">
+    <button class="sm bad" title="Delete the guide copy and don't make it again">Remove copy</button></form>
+   {% elif r.status == 'pending' and not r.running %}<form class="inline" method="post" action="{{ url_for('song_exclude') }}" onsubmit="return confirm('Leave this song out of the backlog? No guide copy will be made. (Reprocess or Tune brings it back.)')"><input type="hidden" name="name" value="{{ r.name }}">
+    <button class="sm alt" title="Leave this song out: no guide copy will be made">Don't process</button></form>{% endif %}
   </td></tr>
  {% else %}<tr><td colspan="3" class="mute">No songs here.</td></tr>{% endfor %}
  </tbody></table>
@@ -1460,11 +1462,13 @@ def song_exclude():
     if had:
         g.unlink()
     drop_jobs(lambda j: j["name"] == f.name)
-    set_state(f.name, status="excluded", reason="guide copy removed in portal", at=time.strftime("%Y-%m-%d %H:%M"))
+    set_state(f.name, status="excluded", reason="guide copy removed in portal" if had else "left out in portal",
+              at=time.strftime("%Y-%m-%d %H:%M"))
     log(f"Excluded {f.name} (portal)")
     if had and get_settings()["auto_sync"]:
         sync_in_background("after removing a guide copy")
-    flash(f"Guide copy removed and won't be remade: {title_of(f)}. Use Reprocess to undo.")
+    flash((f"Guide copy removed and won't be remade: {title_of(f)}." if had else
+           f"Left out of the backlog: {title_of(f)}.") + " Use Reprocess or Tune to undo.")
     return redirect(request.referrer or url_for("songs"))
 
 
