@@ -1,6 +1,6 @@
 # Installing Backup Singer (detailed guide)
 
-> Draft: written while doing a real install on a Proxmox VM (Ubuntu/Debian, Docker) that already runs PiKaraoke in Docker.
+> Written while doing a real install on a Proxmox VM (Ubuntu, Docker, 4 cores, 11 GB RAM) that already ran PiKaraoke in Docker. The notes under each step are what came up on that install.
 
 ## Step 1: Check the prerequisites
 
@@ -144,4 +144,60 @@ Open `http://<docker host IP>:5556` and log in with the PiKaraoke admin password
 
 **Notes from the test install:** the existing library had 37 songs. *Lead only* took 1345 to 1820 seconds per song (22 to 30 minutes, about 7 to 8 times the song's length) on a 4-core VM with `cpus: 3`, so a backlog of that size takes the best part of a day. To choose which songs go first, tick **Pause processing**, save, then use **Reprocess** on the songs you want from the **Songs** page.
 
-<!-- notes from the real install go below each step -->
+## Step 8 (optional): Put the portal behind a reverse proxy
+
+Backup Singer is meant for your home network. Plain HTTP on port 5556 is fine on a trusted LAN. For a proper hostname and HTTPS, for example with **Nginx Proxy Manager**:
+
+1. Add a proxy host such as `backup-singer.example.com`, with scheme `http`, forward host `<docker host IP>`, port `5556`.
+2. Choose your SSL certificate and turn on **Force SSL**. HSTS isn't needed on a LAN-only host.
+3. Give the hostname a local DNS record that points to the proxy.
+4. If the proxy can be reached from outside, or by guests (for example through a travel router), restrict this host with an **access list**. It's an admin tool.
+
+The portal doesn't need WebSocket support. PiKaraoke itself **does**.
+
+## Step 9: First real test
+
+1. In PiKaraoke, download a normal song with full vocals. A "(Lyrics)" video is ideal.
+2. Watch the portal, or `sudo docker compose logs -f`. Expect `START`, then about 20 to 30 minutes later `DONE … lead vocal turned down X dB`, followed by `PiKaraoke library sync: started`.
+3. In PiKaraoke's **Songs**, search for `Guide Vocal` and play the copy. Compare it with the original.
+4. **Tip:** to hear the effect clearly the first time, set **Target** to 20 (or 30), **Reprocess** one song, then set your normal level back afterwards.
+
+**Notes from the test install:** the speed was 1345 to 1820 seconds per song for *lead only*. The cuts needed to reach a 10 dB target varied from 2.7 dB to 9.2 dB depending on how loud the original lead was. That's the point of a target rather than a fixed cut. An earlier version only told PiKaraoke to rescan once the *whole* backlog had finished. It now rescans after every song.
+
+## Updating
+
+From the Backup Singer folder:
+
+```bash
+git pull && sudo docker compose up -d --build
+```
+
+Only the app layer rebuilds, so this is quick. Restarting stops the song in progress, which then starts again from scratch, so it's best done just after a `DONE`. Your settings, song states and model downloads are in `./data/`, so they survive updates.
+
+## Switching from a private repo (deploy key) to the public repo
+
+If you installed from a private copy with a deploy key, and the repo is now public:
+
+```bash
+cd ~/docker/stacks/backup-singer
+git remote set-url origin https://github.com/ZuluPilgrim/backup-singer.git
+git pull                                   # must work before you remove the key
+```
+
+Then remove the key:
+
+1. On GitHub: **repo → Settings → Deploy keys → delete** the server's key.
+2. On the server:
+   ```bash
+   rm ~/.ssh/backup-singer_deploy ~/.ssh/backup-singer_deploy.pub
+   nano ~/.ssh/config        # delete the "Host github-backup-singer" block
+   ```
+
+## Uninstalling
+
+```bash
+cd ~/docker/stacks/backup-singer && sudo docker compose down --rmi local
+```
+
+Guide copies stay in PiKaraoke's songs folder until you delete them, either with *Reprocess all* before uninstalling, or by hand: `rm "<songs folder>/"*"(Guide Vocal).mp4"`. Then delete the `backup-singer` folder.
+
