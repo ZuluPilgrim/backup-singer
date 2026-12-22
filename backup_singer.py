@@ -63,6 +63,8 @@ POLL = int(os.environ.get("POLL_SECONDS", "60"))
 SETTLE = int(os.environ.get("SETTLE_SECONDS", "120"))  # ignore files changed in the last N s (still downloading)
 ADMIN_PW = os.environ.get("ADMIN_PW", "")
 PIKARAOKE_URL = os.environ.get("PIKARAOKE_URL", "http://pikaraoke:5555").rstrip("/")
+# Where PiKaraoke itself sees the songs folder (its -d path inside its container).
+PIKARAOKE_SONGS_PATH = os.environ.get("PIKARAOKE_SONGS_PATH", "/app/pikaraoke-songs").rstrip("/")
 PORT = int(os.environ.get("PORT", "8080"))
 EXTS = {".mp4", ".webm", ".mkv"}
 
@@ -585,6 +587,53 @@ def sync_pikaraoke():
         return False, f"PiKaraoke sync failed: HTTP {e.code}"
     except Exception as e:
         return False, f"PiKaraoke sync failed: {e}"
+
+
+def pikaraoke_opener():
+    """An HTTP opener logged in to PiKaraoke as admin."""
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    if ADMIN_PW:
+        data = urllib.parse.urlencode({"admin_password": ADMIN_PW, "next": "/"}).encode()
+        opener.open(PIKARAOKE_URL + "/auth", data, timeout=15).read()
+    return opener
+
+
+def delete_songs(files, small_fallback=5):
+    """Delete song files THROUGH PiKaraoke's own admin delete, one at a time.
+
+    PiKaraoke then drops each song from its list and database straight away. Deleting
+    files behind its back makes its next scan see them all vanish at once, and if that's
+    more than half the library its safety check refuses to update anything.
+
+    Returns (deleted, kept, note). `kept` are files PiKaraoke wouldn't delete (queued or
+    playing). If PiKaraoke can't be reached, up to `small_fallback` files are deleted
+    directly (a rescan copes with that); larger batches are left alone."""
+    files = [f for f in files if f.exists()]
+    deleted, kept, note = [], [], ""
+    if not files:
+        return deleted, kept, note
+    try:
+        opener = pikaraoke_opener()
+        for f in files:
+            query = urllib.parse.urlencode({"song": f"{PIKARAOKE_SONGS_PATH}/{f.name}", "referrer": "/"})
+            req = urllib.request.Request(f"{PIKARAOKE_URL}/files/delete?{query}", data=b"", method="POST")
+            opener.open(req, timeout=30).read()
+            (kept if f.exists() else deleted).append(f)
+        if kept:
+            note = f"PiKaraoke kept {len(kept)} file(s) because they're queued or playing."
+    except Exception as e:
+        rest = [f for f in files if f not in deleted and f not in kept]
+        if len(rest) <= small_fallback:
+            for f in rest:
+                f.unlink(missing_ok=True)
+                deleted.append(f)
+            note = f"PiKaraoke couldn't be reached ({e}), so {len(rest)} file(s) were deleted directly."
+        else:
+            kept.extend(rest)
+            note = (f"PiKaraoke couldn't be reached ({e}), so {len(rest)} file(s) were NOT deleted. "
+                    "Deleting that many behind its back would trip its safety check. Try again when it's running.")
+        log(note)
+    return deleted, kept, note
 
 
 def sync_in_background(reason):
@@ -1333,24 +1382,21 @@ def delete_originals():
     if request.form.get("confirm") != "DELETE":
         flash("Not confirmed, nothing deleted.", "error")
         return redirect(url_for("dashboard"))
+    candidates = [f for f in deletable_originals() if guide_path(f).exists()]
+    stems = {f.name: [stem_path(f, m) for m in MODELS] for f in candidates}  # before the files go (needs mtime)
+    deleted, kept, note = delete_songs(candidates)
     gone = []
-    for f in deletable_originals():
-        g = guide_path(f)
-        if not g.exists():
-            continue
-        for model in MODELS:
-            try:
-                stem_path(f, model).unlink(missing_ok=True)
-            except FileNotFoundError:
-                pass
-        f.unlink(missing_ok=True)
-        set_state(f.name, status="original_deleted", guide=g.name, reason="original deleted in portal, guide copy kept",
-                  at=time.strftime("%Y-%m-%d %H:%M"))
+    for f in deleted:
+        for sp in stems.get(f.name, []):
+            sp.unlink(missing_ok=True)
+        set_state(f.name, status="original_deleted", guide=guide_path(f).name,
+                  reason="original deleted in portal, guide copy kept", at=time.strftime("%Y-%m-%d %H:%M"))
         gone.append(f.name)
     log(f"Deleted {len(gone)} originals, kept their guide copies (portal)")
     if gone and get_settings()["auto_sync"]:
         sync_in_background("after deleting originals")
-    flash(f"Deleted {len(gone)} original(s). Their guide copies are kept.")
+    flash(f"Deleted {len(gone)} original(s). Their guide copies are kept." + (" " + note if note else ""),
+          "error" if kept else "message")
     return redirect(url_for("dashboard"))
 
 
@@ -1373,13 +1419,11 @@ def recheck_skipped():
 @app.post("/remove-orphans")
 @login_required
 def remove_orphans():
-    gone = orphan_guides()
-    for g in gone:
-        g.unlink(missing_ok=True)
+    gone, kept, note = delete_songs(orphan_guides())
     log(f"Removed {len(gone)} orphaned guide copies (portal)")
     if gone and get_settings()["auto_sync"]:
         sync_in_background("after removing orphans")
-    flash(f"Removed {len(gone)} orphaned guide copies.")
+    flash(f"Removed {len(gone)} orphaned guide copies." + (" " + note if note else ""), "error" if kept else "message")
     return redirect(url_for("dashboard"))
 
 
@@ -1388,14 +1432,12 @@ def remove_orphans():
 def reprocess_all():
     with lock:
         excluded = {k for k, e in state.items() if e.get("status") == "excluded"}
-    removed = 0
-    for f in song_files():
-        if f.name in excluded:
-            continue
-        g = guide_path(f)
-        if g.exists():
-            g.unlink()
-            removed += 1
+    copies = [guide_path(f) for f in song_files() if f.name not in excluded and guide_path(f).exists()]
+    deleted, kept, note = delete_songs(copies)
+    removed = len(deleted)
+    if kept:
+        flash(note + " Nothing was queued; try again.", "error")
+        return redirect(url_for("dashboard"))
     n = drop_where(lambda e: e.get("status") not in ("excluded", "original_deleted"))
     log(f"Reprocess all: removed {removed} guide copies, {n} songs queued (portal)")
     if removed and get_settings()["auto_sync"]:
@@ -1484,7 +1526,10 @@ def song_reprocess():
     g = guide_path(f)
     had = g.exists()
     if had:
-        g.unlink()
+        _, kept, note = delete_songs([g])
+        if kept:
+            flash(note, "error")
+            return redirect(request.referrer or url_for("songs"))
     set_state(f.name, status="queued", force=request.form.get("force") == "1")
     wake.set()
     log(f"Queued {f.name}{' (forced)' if request.form.get('force') == '1' else ''} (portal)")
@@ -1620,7 +1665,10 @@ def song_exclude():
     g = guide_path(f)
     had = g.exists()
     if had:
-        g.unlink()
+        _, kept, note = delete_songs([g])
+        if kept:
+            flash(note, "error")
+            return redirect(request.referrer or url_for("songs"))
     drop_jobs(lambda j: j["name"] == f.name)
     set_state(f.name, status="excluded", reason="guide copy removed in portal" if had else "left out in portal",
               at=time.strftime("%Y-%m-%d %H:%M"))

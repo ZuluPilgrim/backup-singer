@@ -200,6 +200,7 @@ Songs with a **skip tag** in the title are left alone by the backlog. The defaul
 - The kept copies show as **guide only** on the dashboard and are never treated as orphans.
 - After this, those songs **can't be re-tuned** without downloading them again, so settle on your target first.
 - It's permanent. There's no recycle bin.
+- Deletions go through PiKaraoke's own admin delete, so its song list updates straight away. A song that's queued or playing in PiKaraoke is kept, and the message tells you.
 
 ## Where things are stored
 
@@ -224,3 +225,20 @@ Guide copies live in PiKaraoke's songs folder, next to the originals.
 - **Everything is very slow:** that's normal for *lead only* on CPU. Let a backlog run overnight, use **Tune… → Preview** for quick checks, or choose *all vocals* for speed.
 - **Permission errors in the log:** the `data` folders and PiKaraoke's songs folder must be owned by uid 1000. See [INSTALL.md](INSTALL.md), step 3.
 - **The portal has no login:** `PIKARAOKE_ADMIN_PW` is empty, and the log warns about this at start-up.
+- **Deleted songs still show in PiKaraoke, and its log says "Song scan halted: too many songs missing":** PiKaraoke refuses to drop more than half its library in one scan, in case a drive has failed. Backup Singer avoids this by deleting songs **through PiKaraoke's own admin delete**, one at a time. If files were deleted by hand, or by a version before 2026-12-23, clear the stale entries from PiKaraoke's database. This makes a backup first, then removes only entries whose file is gone:
+  ```bash
+  sudo docker exec pikaraoke /app/.venv/bin/python -c "
+  import os, sqlite3
+  db = '/home/pikaraoke/.pikaraoke/pikaraoke.db'
+  con = sqlite3.connect(db)
+  bak = sqlite3.connect(db + '.bak-before-cleanup'); con.backup(bak); bak.close()
+  con.execute('PRAGMA foreign_keys=ON')
+  paths = [r[0] for r in con.execute('SELECT file_path FROM songs')]
+  gone = [p for p in paths if not os.path.exists(p)]
+  con.executemany('DELETE FROM songs WHERE file_path = ?', [(p,) for p in gone]); con.commit()
+  print(len(gone), 'missing entries removed')
+  "
+  sudo docker restart pikaraoke
+  ```
+  Play history is kept.
+- **"PiKaraoke couldn't be reached … NOT deleted":** for bulk deletions, Backup Singer won't delete behind PiKaraoke's back, because that's what trips the check above. Start PiKaraoke and try again. Single songs are deleted directly if PiKaraoke is down.

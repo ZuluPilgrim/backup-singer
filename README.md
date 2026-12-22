@@ -96,6 +96,7 @@ The environment values in compose are the **defaults**. Once you save settings i
 | `STEMS_DIR` | `/cache/stems` | Where stored vocal tracks are kept (inside the `data/cache` mount). |
 | `ADMIN_PW` | from `.env` | Portal login, also used to trigger PiKaraoke's library sync. |
 | `PIKARAOKE_URL` | `http://pikaraoke:5555` | How Backup Singer reaches PiKaraoke on the compose network. |
+| `PIKARAOKE_SONGS_PATH` | `/app/pikaraoke-songs` | PiKaraoke's songs folder as seen **inside its container**. Backup Singer deletes songs through PiKaraoke's admin delete using this path. |
 
 ## Serving the portal over HTTPS
 

@@ -24,6 +24,10 @@ services:
       - ADMIN_PW=${PIKARAOKE_ADMIN_PW}
       # PiKaraoke's address on the shared Docker network: its service name and port.
       - PIKARAOKE_URL=${PIKARAOKE_URL:-http://pikaraoke:5555}
+      # Where PiKaraoke sees its songs folder INSIDE its own container (the official
+      # image uses /app/pikaraoke-songs). Song deletions go through PiKaraoke's own
+      # admin delete using this path, so its library stays in step.
+      - PIKARAOKE_SONGS_PATH=${PIKARAOKE_SONGS_PATH:-/app/pikaraoke-songs}
       # Tell PiKaraoke to rescan automatically after new guide copies are made.
       - AUTO_SYNC=true
 
