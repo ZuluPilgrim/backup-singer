@@ -789,7 +789,7 @@ TEMPLATES = {
  <div class="stats">
   {% for k in ['done','pending','skipped','failed','excluded'] %}<div><b>{{ counts[k] }}</b><a href="{{ url_for('songs', status=k) }}" style="color:inherit">{{ k }}</a></div>{% endfor %}
   <div><b>{{ orphans }}</b>orphaned copies</div>
-  {% if guide_only %}<div><b>{{ guide_only }}</b>guide only</div>{% endif %}
+  {% if guide_only %}<div><b>{{ guide_only }}</b><a href="{{ url_for('songs', status='guide_only') }}" style="color:inherit">guide only</a></div>{% endif %}
  </div>
 """,
 
@@ -835,7 +835,7 @@ TEMPLATES = {
  .flash{padding:.6rem .9rem;border-radius:6px;margin-bottom:.8rem;background:#24443c} .flash.error{background:#5a2626}
  table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:.45rem .4rem;border-bottom:1px solid #445;vertical-align:top}
  .st{font-weight:700;text-transform:uppercase;font-size:.78rem;padding:.12rem .4rem;border-radius:4px;white-space:nowrap}
- .done{background:#1d5c4c}.skipped{background:#555}.failed{background:var(--bad)}.queued{background:var(--warn);color:#222}.pending{background:#5a6b7a}.processing{background:var(--bar)}.excluded{background:#444;color:#bbb}.working{background:var(--bar)}
+ .done{background:#1d5c4c}.skipped{background:#555}.failed{background:var(--bad)}.queued{background:var(--warn);color:#222}.guide_only{background:#2f6f61}.pending{background:#5a6b7a}.processing{background:var(--bar)}.excluded{background:#444;color:#bbb}.working{background:var(--bar)}
  .stats{display:flex;gap:1rem;flex-wrap:wrap} .stats div{background:#1b2020;border-radius:6px;padding:.5rem .8rem;min-width:90px} .stats b{display:block;font-size:1.3rem}
  pre{background:#141818;padding:.7rem;border-radius:6px;overflow:auto;max-height:320px;font-size:.8rem;white-space:pre-wrap}
  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.2rem 1.2rem}
@@ -934,8 +934,8 @@ setInterval(async () => {
 </script>
 {% endblock %}""",
 
-    "songs_list.html": """<p class="filters">{% for k in ['all','processing','queued','pending','done','skipped','failed','excluded'] %}{% if k == 'all' or counts[k] or status == k %}
-  <a href="{{ link(status=k, page=1) }}" class="{{ 'on' if status==k }}">{{ k }} ({{ counts[k] }})</a>{% endif %}{% endfor %}</p>
+    "songs_list.html": """<p class="filters">{% for k in ['all','processing','queued','pending','done','guide_only','skipped','failed','excluded'] %}{% if k == 'all' or counts[k] or status == k %}
+  <a href="{{ link(status=k, page=1) }}" class="{{ 'on' if status==k }}">{{ k|replace('_', ' ') }} ({{ counts[k] }})</a>{% endif %}{% endfor %}</p>
  {% macro sorthead(key, label) %}{% set on = sort == key %}<a class="sorth{{ ' on' if on }}" title="Sort by {{ label|lower }}"
   href="{{ link(sort=key, dir=('desc' if on and dir == 'asc' else 'asc'), page=1) }}">{{ label }}{% if on %} {{ '▲' if dir == 'asc' else '▼' }}{% endif %}</a>{% endmacro %}
  <table><thead><tr>
@@ -943,7 +943,15 @@ setInterval(async () => {
   <th>{{ sorthead('status', 'Status') }}</th>
   <th style="text-align:right;font-weight:400">{% include "perpage.html" %}</th>
  </tr></thead><tbody>
- {% for r in rows %}<tr data-name="{{ r.name }}" data-status="{{ r.status }}">
+ {% for r in rows %}{% if r.status == 'guide_only' %}<tr data-name="{{ r.name }}" data-status="guide_only">
+  <td>{{ r.title }}<br><small>{{ r.reason }}{% if r.at %} · {{ r.at }}{% endif %}</small></td>
+  <td><span class="st guide_only">guide only</span></td>
+  <td style="white-space:nowrap">
+   <button class="sm alt play" type="button" onclick="playSong(this)" data-name="{{ r.name }}" data-title="{{ r.title }}" data-which="guide" title="Listen to the guide copy">▶ Guide</button>
+   <form class="inline" method="post" action="{{ url_for('delete_guide_only') }}" onsubmit="return confirm('Delete this song completely? Its original is already gone, so this removes the last copy from PiKaraoke.')"><input type="hidden" name="name" value="{{ r.name }}">
+    <button class="sm bad" title="Delete the guide copy: the song is gone from PiKaraoke">Delete song</button></form>
+  </td></tr>
+ {% else %}<tr data-name="{{ r.name }}" data-status="{{ r.status }}">
   <td>{{ r.title }}
    {% if r.custom %}<span class="badge" title="This song has its own settings">custom: {{ '%g' % r.eff.target_db }} dB{% if r.eff.model == 'all' %} · all vocals{% endif %}</span>{% endif %}
    {% if r.eff.model in r.stored %}<span class="badge" style="background:#1d5c4c" title="The separated vocal track is stored, so re-tunes with this model take about a minute">quick re-tune</span>{% endif %}
@@ -990,7 +998,7 @@ setInterval(async () => {
    {% elif r.status == 'pending' and not r.running %}<form class="inline" method="post" action="{{ url_for('song_exclude') }}" onsubmit="return confirm('Leave this song out of the backlog? No guide copy will be made. (Reprocess or Tune brings it back.)')"><input type="hidden" name="name" value="{{ r.name }}">
     <button class="sm alt" title="Leave this song out: no guide copy will be made">Don't process</button></form>{% endif %}
   </td></tr>
- {% else %}<tr><td colspan="3" class="mute">No songs here.</td></tr>{% endfor %}
+ {% endif %}{% else %}<tr><td colspan="3" class="mute">No songs here.</td></tr>{% endfor %}
  </tbody></table>
  {% include "pager.html" %}
 """,
@@ -1219,7 +1227,19 @@ def song_rows():
         rows.append({"name": f.name, "title": title_of(f), "status": status, "reason": reason,
                      "seconds": e.get("seconds"), "at": e.get("at"), "has_guide": guide_path(f).exists(),
                      "custom": own, "eff": eff, "queued": queued, "preview": prev,
-                     "stored": stored, "running": running})
+                     "stored": stored, "running": running, "mtime": f.stat().st_mtime})
+    # Songs whose original was deleted on purpose: only the guide copy is left.
+    for key, e in st.items():
+        if e.get("status") != "original_deleted" or (SONGS / key).is_file():
+            continue
+        g = SONGS / (e.get("guide") or "")
+        if not e.get("guide") or not g.is_file():
+            continue
+        rows.append({"name": key, "title": title_of(Path(key)), "status": "guide_only",
+                     "reason": "original deleted; only the guide copy is kept", "seconds": None, "at": e.get("at"),
+                     "has_guide": True, "custom": None, "eff": dict(base), "queued": [], "preview": None,
+                     "stored": [], "running": None, "mtime": g.stat().st_mtime})
+    rows.sort(key=lambda r: r["mtime"], reverse=True)  # newest first
     return rows
 
 
@@ -1470,9 +1490,11 @@ def songs_context():
     session["sort"], session["dir"] = sort, direction  # remembered between visits
     rows = song_rows()  # newest first
     counts = counts_of(rows)
+    if status not in ("all", "processing", "queued", "pending", "done", "guide_only", "skipped", "failed", "excluded"):
+        status = "all"
     if status != "all":
         rows = [r for r in rows if r["status"] == status]
-    order = {"processing": 0, "queued": 1, "pending": 2, "failed": 3, "done": 4, "skipped": 5, "excluded": 6}
+    order = {"processing": 0, "queued": 1, "pending": 2, "failed": 3, "done": 4, "guide_only": 5, "skipped": 6, "excluded": 7}
     if sort == "title":
         rows.sort(key=lambda r: r["title"].casefold(), reverse=direction == "desc")
     elif sort == "status":
@@ -1645,8 +1667,17 @@ def listen():
     """Stream a song (original or guide copy) for the player on the Songs page."""
     name = request.args.get("name", "")
     path = SONGS / name
-    if not name or Path(name).name != name or not path.is_file() or is_guide(path):
+    if not name or Path(name).name != name or is_guide(path):
         abort(404)
+    if not path.is_file():  # guide-only song: its original was deleted, so only the guide copy can play
+        with lock:
+            e = dict(state.get(name, {}))
+        guide = SONGS / (e.get("guide") or "")
+        if e.get("status") != "original_deleted" or not e.get("guide") or not guide.is_file() \
+                or request.args.get("which") != "guide":
+            abort(404)
+        mime = {".mp4": "audio/mp4", ".webm": "audio/webm"}.get(guide.suffix.lower(), "application/octet-stream")
+        return send_file(guide, mimetype=mime, conditional=True, max_age=0)
     if request.args.get("which") == "guide":
         path = guide_path(path)
         if not path.is_file():
@@ -1664,6 +1695,25 @@ def preview_file(token, which):
     if not path.is_file():
         abort(404)
     return send_file(path, mimetype="audio/mp4", conditional=True, max_age=0)
+
+
+@app.post("/song/delete-guide-only")
+@login_required
+def delete_guide_only():
+    name = request.form.get("name", "")
+    with lock:
+        e = dict(state.get(name, {}))
+    guide = SONGS / (e.get("guide") or "")
+    if not name or Path(name).name != name or e.get("status") != "original_deleted" or not e.get("guide"):
+        abort(404)
+    _, kept, note = delete_songs([guide])
+    if kept:
+        flash(note, "error")
+        return redirect(request.referrer or url_for("songs"))
+    drop_state([name])
+    log(f"Deleted guide-only song {name} (portal)")
+    flash(f"Deleted {title_of(Path(name))}. It's no longer in PiKaraoke.")
+    return redirect(request.referrer or url_for("songs"))
 
 
 @app.post("/song/exclude")

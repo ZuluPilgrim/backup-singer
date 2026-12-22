@@ -110,7 +110,7 @@ The latest log lines: `START`, `DONE`, `SKIP`, `FAILED`, previews and rescans.
 
 ## Songs page
 
-Each original song has one row, newest first. Use the search box or the status filters to find songs. Songs whose original was deleted with *Delete originals* (guide only) aren't listed. See [Keeping only the guide versions](#keeping-only-the-guide-versions).
+Each original song has one row, newest first. Use the search box or the status filters to find songs. Songs whose original was deleted with *Delete originals* are listed as **GUIDE ONLY**, and the **guide only** filter shows just those. See [Keeping only the guide versions](#keeping-only-the-guide-versions).
 
 - **Sorting:** click the **Song** or **Status** column heading to sort by it, and click again to reverse (▲ / ▼). Sorting by status puts PROCESSING first, then QUEUED, PENDING, FAILED, DONE, SKIPPED and EXCLUDED, with songs A–Z within each group. **newest first** next to the Song heading goes back to the default order.
 - **Pages:** the list shows **20 songs per page** by default. Choose **Songs per page** (10, 20, 50, 100 or All) on the heading row, and use the page numbers and **Prev / Next** at the bottom.
@@ -125,6 +125,7 @@ Each original song has one row, newest first. Use the search box or the status f
 | **QUEUED** | waiting in the on-demand queue (a Tune job), so it runs before the backlog |
 | **PENDING** | waiting in the backlog |
 | **DONE** | guide copy made. The line underneath says how much the vocal was turned down. |
+| **GUIDE ONLY** | the original was deleted with *Delete originals*, so only the guide copy is left. These rows have **▶ Guide** and **Delete song**, which removes the last copy from PiKaraoke. They have no Tune or Reprocess, because they need the original. |
 | **SKIPPED** | no copy needed or wanted: a skip tag, the vocal already quiet enough, no vocal found, or stopped with *Stop current song* |
 | **FAILED** | something went wrong. The line underneath shows the error. **Retry failed** on the dashboard tries again. |
 | **EXCLUDED** | left out with *Remove copy* or *Don't process* |
@@ -198,7 +199,7 @@ Songs with a **skip tag** in the title are left alone by the backlog. The defaul
 - You have to **type DELETE** to confirm.
 - Songs without a guide copy (karaoke, instrumental, skipped, pending or failed songs) and the song being processed are never touched.
 - The kept copies show as **guide only** on the dashboard and are never treated as orphans.
-- **What you'll see afterwards:** the dashboard counts the deleted songs under **guide only**, and *done* and *pending* drop by the same number. If you delete every original, the dashboard shows **Idle** with all other counts at 0, which is expected. Guide-only songs **don't appear on the Songs page**, because that page lists originals, which Tune, Reprocess and the play buttons work from. They still play as normal in PiKaraoke.
+- **What you'll see afterwards:** the dashboard counts the deleted songs under **guide only**, and *done* and *pending* drop by the same number. If you delete every original, the dashboard shows **Idle** with all other counts at 0, which is expected. Guide-only songs are listed on the Songs page under the **guide only** filter (also linked from the dashboard count), with **▶ Guide** to play them and **Delete song** to remove them from PiKaraoke completely. They can't be tuned there, because tuning needs the original.
 - New songs that PiKaraoke downloads afterwards are processed as usual. Run *Delete originals* again later to remove their originals too.
 - After this, those songs **can't be re-tuned** directly, because tuning always starts from the original. So settle on your target first. To re-tune one later:
   1. **Download the same song again** in PiKaraoke (*Add New*, ideally the same YouTube result, so it gets the same name).
