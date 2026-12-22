@@ -110,7 +110,7 @@ The latest log lines: `START`, `DONE`, `SKIP`, `FAILED`, previews and rescans.
 
 ## Songs page
 
-Each original song has one row, newest first. Use the search box or the status filters to find songs.
+Each original song has one row, newest first. Use the search box or the status filters to find songs. Songs whose original was deleted with *Delete originals* (guide only) aren't listed. See [Keeping only the guide versions](#keeping-only-the-guide-versions).
 
 - **Sorting:** click the **Song** or **Status** column heading to sort by it, and click again to reverse (▲ / ▼). Sorting by status puts PROCESSING first, then QUEUED, PENDING, FAILED, DONE, SKIPPED and EXCLUDED, with songs A–Z within each group. **newest first** next to the Song heading goes back to the default order.
 - **Pages:** the list shows **20 songs per page** by default. Choose **Songs per page** (10, 20, 50, 100 or All) on the heading row, and use the page numbers and **Prev / Next** at the bottom.
@@ -198,6 +198,8 @@ Songs with a **skip tag** in the title are left alone by the backlog. The defaul
 - You have to **type DELETE** to confirm.
 - Songs without a guide copy (karaoke, instrumental, skipped, pending or failed songs) and the song being processed are never touched.
 - The kept copies show as **guide only** on the dashboard and are never treated as orphans.
+- **What you'll see afterwards:** the dashboard counts the deleted songs under **guide only**, and *done* and *pending* drop by the same number. If you delete every original, the dashboard shows **Idle** with all other counts at 0, which is expected. Guide-only songs **don't appear on the Songs page**, because that page lists originals, which Tune, Reprocess and the play buttons work from. They still play as normal in PiKaraoke.
+- New songs that PiKaraoke downloads afterwards are processed as usual. Run *Delete originals* again later to remove their originals too.
 - After this, those songs **can't be re-tuned** without downloading them again, so settle on your target first.
 - It's permanent. There's no recycle bin.
 - Deletions go through PiKaraoke's own admin delete, so its song list updates straight away. A song that's queued or playing in PiKaraoke is kept, and the message tells you.
