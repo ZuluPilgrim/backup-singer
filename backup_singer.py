@@ -269,14 +269,20 @@ def kept_guides():
 
 
 def prune_state():
-    """Forget "guide only" records whose guide copy has since been deleted (by hand or in PiKaraoke)."""
+    """Keep "guide only" records honest:
+    - forget them if the guide copy has since been deleted (by hand or in PiKaraoke)
+    - if the original has been downloaded again, the song is back to normal ("done")."""
     with lock:
-        stale = [k for k, e in state.items()
-                 if e.get("status") == "original_deleted"
-                 and not (e.get("guide") and (SONGS / e["guide"]).exists())]
+        guide_only = {k: dict(e) for k, e in state.items() if e.get("status") == "original_deleted"}
+    stale = [k for k, e in guide_only.items() if not (e.get("guide") and (SONGS / e["guide"]).exists())]
+    back = [k for k in guide_only if k not in stale and (SONGS / k).is_file()]
     if stale:
         drop_state(stale)
         log(f"Forgot {len(stale)} guide-only record(s) whose guide copy no longer exists")
+    for k in back:
+        set_state(k, status="done", reason="original downloaded again; guide copy kept (use Tune… to re-tune)",
+                  at=time.strftime("%Y-%m-%d %H:%M"))
+        log(f"Original is back for {k}: it can be tuned again")
 
 
 def orphan_guides():
@@ -645,6 +651,7 @@ def sync_in_background(reason):
 
 def next_backlog_song(cfg):
     """The next backlog song that needs processing (recording skips along the way), or None."""
+    prune_state()
     for f in song_files():
         key = f.name
         with lock:
@@ -1172,6 +1179,7 @@ def song_arg():
 
 
 def song_rows():
+    prune_state()
     with lock:
         st = dict(state)
         busy, kind = current["song"], current["kind"]

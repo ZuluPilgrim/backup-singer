@@ -200,7 +200,10 @@ Songs with a **skip tag** in the title are left alone by the backlog. The defaul
 - The kept copies show as **guide only** on the dashboard and are never treated as orphans.
 - **What you'll see afterwards:** the dashboard counts the deleted songs under **guide only**, and *done* and *pending* drop by the same number. If you delete every original, the dashboard shows **Idle** with all other counts at 0, which is expected. Guide-only songs **don't appear on the Songs page**, because that page lists originals, which Tune, Reprocess and the play buttons work from. They still play as normal in PiKaraoke.
 - New songs that PiKaraoke downloads afterwards are processed as usual. Run *Delete originals* again later to remove their originals too.
-- After this, those songs **can't be re-tuned** without downloading them again, so settle on your target first.
+- After this, those songs **can't be re-tuned** directly, because tuning always starts from the original. So settle on your target first. To re-tune one later:
+  1. **Download the same song again** in PiKaraoke (*Add New*, ideally the same YouTube result, so it gets the same name).
+  2. It reappears on the **Songs** page as *done* ("original downloaded again"), and **Tune…** works as normal. The first re-tune is a full run, because its stored vocal track was removed with the original.
+  3. When you're happy with it, run **Delete originals** again.
 - It's permanent. There's no recycle bin.
 - Deletions go through PiKaraoke's own admin delete, so its song list updates straight away. A song that's queued or playing in PiKaraoke is kept, and the message tells you.
 
